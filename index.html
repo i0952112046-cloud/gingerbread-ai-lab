@@ -46,6 +46,9 @@
           <span class="status-dot"></span>
           <span id="aiModeLabel">雙模智慧辨識</span>
         </button>
+        <button id="openAdminBtn" class="admin-btn" type="button" title="老師後台管理系統">
+          🔐 老師後台
+        </button>
       </div>
     </div>
   </header>
@@ -553,6 +556,9 @@
                 自動整合學程、隊名、姓名學號、即時合照、手繪稿、3D 模型截圖、磚塊清單與 ZH-VB60S 實測結果！
               </p>
               <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button id="submitToTeacherBtn" class="btn btn-blueprint" type="button">
+                  📤 提交成果給老師
+                </button>
                 <button id="generateReportBtn" class="btn btn-primary" type="button" style="flex: 1;">
                   📄 生成組別抗震認證報告
                 </button>
@@ -634,6 +640,171 @@
       <p style="font-size:0.75rem; color:var(--cocoa-muted); margin-top:8px;">
         提示：若瀏覽器未授權鏡頭，可關閉視窗改點「📷 手機相機拍合照」直接呼叫手機原生相機！
       </p>
+    </div>
+  </div>
+
+  <!-- Teacher Admin Login Modal -->
+  <div id="adminLoginModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle">
+    <div class="modal-box" style="max-width: 420px;">
+      <div class="modal-header">
+        <h3 id="adminLoginTitle" style="font-size: 1.05rem; font-weight: 800;">🔐 老師後台管理系統登入</h3>
+        <button id="closeAdminLoginBtn" class="modal-close" type="button" aria-label="關閉">×</button>
+      </div>
+      <p style="font-size: 0.84rem; color: var(--cocoa-muted); margin-bottom: 12px;">
+        請輸入管理員密碼進入後台，查看全班各組成果、烘焙總備料統計、調整課程規範與匯出成績單。
+      </p>
+      <label style="font-size: 0.84rem; font-weight: 700; display: block;">
+        管理員密碼
+        <input id="adminPasswordInput" class="input-text" type="password" placeholder="請輸入老師後台密碼" autocomplete="current-password" />
+      </label>
+      <p id="adminLoginError" style="color: var(--danger); font-size: 0.8rem; font-weight: 700; margin-top: 6px; display: none;">
+        ❌ 密碼錯誤，請重新輸入！
+      </p>
+      <div style="display: flex; gap: 8px; margin-top: 14px;">
+        <button id="adminLoginSubmitBtn" class="btn btn-primary" type="button" style="flex: 1;">🔓 登入老師後台</button>
+        <button id="cancelAdminLoginBtn" class="btn btn-secondary" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Teacher Admin Dashboard Modal -->
+  <div id="adminDashboardModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="adminDashTitle">
+    <div class="modal-box admin-modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="adminDashTitle" style="font-size: 1.12rem; font-weight: 900;">🎓 三分力學七分甜｜老師後台管理系統</h3>
+          <p style="font-size: 0.78rem; color: var(--cocoa-muted);">餐飲學程 × 營建學程 跨域課堂總控台</p>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button id="adminLogoutBtn" class="btn btn-secondary btn-sm" type="button">登出</button>
+          <button id="closeAdminDashBtn" class="modal-close" type="button" aria-label="關閉">×</button>
+        </div>
+      </div>
+
+      <div class="admin-tabs" role="tablist">
+        <button id="adminTabSubsBtn" class="admin-tab-btn active" type="button">📊 各組成果與總備料</button>
+        <button id="adminTabRulesBtn" class="admin-tab-btn" type="button">⚙️ 課程規範與雲端匯整</button>
+        <button id="adminTabSecBtn" class="admin-tab-btn" type="button">🔐 密碼與安全設定</button>
+      </div>
+
+      <!-- Tab 1: 各組成果與總備料 -->
+      <div id="adminPanelSubs">
+        <div class="admin-kpi-grid">
+          <div class="admin-kpi">
+            <div class="kpi-label">已繳交組數</div>
+            <div id="kpiTotalGroups" class="kpi-val">0 組</div>
+            <div id="kpiProgramSplit" class="kpi-sub">餐飲 0 ｜ 營建 0</div>
+          </div>
+          <div class="admin-kpi">
+            <div class="kpi-label">🔥 全班烘焙總備料磚數</div>
+            <div id="kpiTotalBricks" class="kpi-val">0 塊</div>
+            <div class="kpi-sub">3×1.5×1 cm（含損耗）</div>
+          </div>
+          <div class="admin-kpi">
+            <div class="kpi-label">🧁 全班糖霜預估總量</div>
+            <div id="kpiTotalIcing" class="kpi-val">0 g</div>
+            <div class="kpi-sub">各組加總估計</div>
+          </div>
+          <div class="admin-kpi">
+            <div class="kpi-label">班級抗震均分／合規率</div>
+            <div id="kpiAvgScore" class="kpi-val">0 分</div>
+            <div id="kpiCompliantCount" class="kpi-sub">裝箱合規 0 組</div>
+          </div>
+        </div>
+
+        <div class="admin-filter-bar">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <select id="adminFilterProgram" style="padding:6px 10px; border-radius:8px; border:1.5px solid var(--border-warm); font-size:0.82rem; font-weight:700;">
+              <option value="all">全部學程</option>
+              <option value="餐飲學程">🍰 僅看餐飲學程</option>
+              <option value="營建學程">🏗️ 僅看營建學程</option>
+            </select>
+            <select id="adminSortBy" style="padding:6px 10px; border-radius:8px; border:1.5px solid var(--border-warm); font-size:0.82rem; font-weight:700;">
+              <option value="time">依繳交時間（最新優先）</option>
+              <option value="score">依抗震分數（高→低）</option>
+              <option value="bricks">依用磚數量（多→少）</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="adminSeedDemoBtn" class="btn btn-secondary btn-sm" type="button">✨ 載入示範班級資料</button>
+            <button id="adminExportCsvBtn" class="btn btn-blueprint btn-sm" type="button">⬇️ 匯出 Excel CSV 總表</button>
+            <button id="adminClearAllBtn" class="btn btn-danger btn-sm" type="button">🗑️ 清空紀錄</button>
+          </div>
+        </div>
+
+        <div id="adminSubmissionsList" class="sub-list"></div>
+      </div>
+
+      <!-- Tab 2: 課程規範與 Google 試算表雲端匯整 -->
+      <div id="adminPanelRules" style="display: none;">
+        <div class="param-grid" style="margin-bottom: 14px;">
+          <div class="field-group">
+            <label for="cfgBoardWidth">裝箱限界寬度 X (cm)</label>
+            <input id="cfgBoardWidth" class="input-text" style="margin-top:0;" type="number" step="0.5" min="12" max="30" />
+          </div>
+          <div class="field-group">
+            <label for="cfgBoardDepth">裝箱限界深度 Z (cm)</label>
+            <input id="cfgBoardDepth" class="input-text" style="margin-top:0;" type="number" step="0.5" min="12" max="30" />
+          </div>
+          <div class="field-group">
+            <label for="cfgMaxHeight">裝箱限界高度 Y (cm)</label>
+            <input id="cfgMaxHeight" class="input-text" style="margin-top:0;" type="number" step="1" min="15" max="45" />
+          </div>
+          <div class="field-group">
+            <label for="cfgClampMargin">左右夾具內縮禁建區 (cm／單側)</label>
+            <input id="cfgClampMargin" class="input-text" style="margin-top:0;" type="number" step="0.5" min="0" max="6" />
+          </div>
+          <div class="field-group">
+            <label for="cfgBufferPct">切磚損耗備料加成 (%)</label>
+            <input id="cfgBufferPct" class="input-text" style="margin-top:0;" type="number" step="1" min="0" max="30" />
+          </div>
+          <div class="field-group" style="display:flex; align-items:center; gap:8px; padding-top:20px;">
+            <input id="cfgRequireStudent" type="checkbox" style="width:18px; height:18px; accent-color:var(--ginger-main);" />
+            <label for="cfgRequireStudent" style="margin:0; cursor:pointer;">強制填寫隊名、姓名與學號才可生成報告</label>
+          </div>
+        </div>
+
+        <div style="border-top: 1.5px dashed var(--border-warm); padding-top: 12px; margin-bottom: 12px;">
+          <label style="font-size:0.84rem; font-weight:800; display:block;">
+            ☁️ 跨手機雲端彙整：Google 試算表 Apps Script Webhook 網址（選填）
+            <input id="cfgWebhookUrl" class="input-text" type="url" placeholder="貼上部署後的 https://script.google.com/macros/s/.../exec 網址" />
+          </label>
+          <p style="font-size:0.76rem; color:var(--cocoa-muted); margin-top:4px;">
+            填寫後可點「複製學生專屬連結」，全班 30 支手機提交的成果都會自動即時寫入您的同一份 Google 試算表！
+          </p>
+          <details style="margin-top:6px;">
+            <summary style="font-size:0.78rem; font-weight:800; color:var(--bp-blue); cursor:pointer;">📋 展開查看 Google 試算表 Apps Script 範本程式碼</summary>
+            <pre id="gasCodeSnippet" class="code-snippet"></pre>
+          </details>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="saveCourseCfgBtn" class="btn btn-primary" type="button">💾 儲存並立即套用規範</button>
+          <button id="copyStudentShareUrlBtn" class="btn btn-blueprint" type="button">🔗 複製帶雲端設定的學生連結</button>
+          <button id="resetCourseCfgBtn" class="btn btn-secondary" type="button">↺ 恢復課程預設值</button>
+        </div>
+      </div>
+
+      <!-- Tab 3: 密碼與安全設定 -->
+      <div id="adminPanelSec" style="display: none;">
+        <p style="font-size:0.84rem; color:var(--cocoa-muted); margin-bottom:12px;">
+          預設管理員密碼為 <code>teacher888</code>。您可以在此隨時變更為專屬密碼（安全儲存於本機瀏覽器）。
+        </p>
+        <div class="param-grid" style="margin-bottom:14px;">
+          <div class="field-group">
+            <label for="newAdminPassInput">設定新管理密碼（至少 4 碼）</label>
+            <input id="newAdminPassInput" class="input-text" style="margin-top:0;" type="password" placeholder="輸入新密碼" />
+          </div>
+          <div class="field-group">
+            <label for="confirmAdminPassInput">再次確認新密碼</label>
+            <input id="confirmAdminPassInput" class="input-text" style="margin-top:0;" type="password" placeholder="再次輸入新密碼" />
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="changeAdminPassBtn" class="btn btn-blueprint" type="button">🔑 更新管理員密碼</button>
+          <button id="resetAdminPassBtn" class="btn btn-secondary" type="button">↺ 重設回預設密碼 (teacher888)</button>
+        </div>
+      </div>
     </div>
   </div>
 

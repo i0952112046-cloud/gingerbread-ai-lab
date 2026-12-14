@@ -15,6 +15,27 @@ import {
 } from './imageAnalyzer.js';
 import { Gingerbread3DEngine } from './scene3d.js';
 import { generateGroupReportDataUrl } from './reportCard.js';
+import {
+  verifyAdminPassword,
+  updateAdminPassword,
+  resetAdminPassword,
+  getCourseConfig,
+  applyCourseConfigToConstants,
+  saveCourseConfig,
+  resetCourseConfig,
+  loadSubmissions,
+  recordStudentSubmission,
+  updateSubmissionFeedback,
+  deleteSubmission,
+  clearAllSubmissions,
+  seedDemoSubmissions,
+  computeClassSummary,
+  exportSubmissionsCsv,
+  GOOGLE_SHEET_SCRIPT_SAMPLE
+} from './adminPanel.js';
+
+// 啟動時立即套用老師後台設定之課程規範（裝箱限界、夾具內縮、備料損耗率）
+applyCourseConfigToConstants(getCourseConfig());
 
 const STORAGE_KEY_STUDENT = 'gingerbread_student_info_v1';
 
@@ -67,6 +88,7 @@ const state = {
 
 let engine3D = null;
 let toastTimer = null;
+let adminSessionAuthed = false;
 
 // 即時自拍鏡頭控制
 let liveStream = null;
@@ -161,16 +183,17 @@ function syncPart1UI() {
     ? `${layout.counts.courses}+${layout.counts.gableCourses} 層`
     : `${layout.counts.courses} 層`;
 
-  // 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空合規檢核卡
+  // 19.5×19.5×30 cm（或老師自訂）裝箱限界與左右夾具淨空合規檢核卡
   const comp = layout.compliance;
   const compBox = $('complianceBoxPart1');
   compBox.classList.toggle('violation', !comp.ok);
   $('autoFitComplianceBtn').style.display = comp.ok ? 'none' : 'inline-flex';
+  const boxStr = `${BOX_CONSTRAINTS.boardWidth}×${BOX_CONSTRAINTS.boardDepth}×${BOX_CONSTRAINTS.maxHeight} cm`;
   $('complianceTitlePart1').textContent = comp.ok
-    ? '✓ 符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空規範'
-    : '⚠️ 尺寸超界！侵犯左右 3 cm 夾具區或超過 19.5×19.5×30 cm 限界';
+    ? `✓ 符合 ${boxStr} 裝箱限界與左右 ${BOX_CONSTRAINTS.clampMarginX} cm 夾具淨空規範`
+    : `⚠️ 尺寸超界！侵犯左右 ${BOX_CONSTRAINTS.clampMarginX} cm 夾具區或超過 ${boxStr} 限界`;
   $('complianceDescPart1').textContent = comp.ok
-    ? `底板 19.5×19.5 cm 左右已安全留空各 ${comp.leftClearanceCm} cm（規定 ≥ 3.0 cm），可直接鎖固於 ZH-VB60S 振動測試台並裝入保護盒！`
+    ? `底板 ${BOX_CONSTRAINTS.boardWidth}×${BOX_CONSTRAINTS.boardDepth} cm 左右已安全留空各 ${comp.leftClearanceCm} cm（規定 ≥ ${BOX_CONSTRAINTS.clampMarginX} cm），可直接鎖固於 ZH-VB60S 振動測試台並裝入保護盒！`
     : comp.issues.join('；');
   $('complianceDimsPart1').innerHTML = `
     <span>實測總寬(含屋簷): <strong>${layout.metrics.actualSpanX}</strong> / ${BOX_CONSTRAINTS.maxBuildWidth} cm</span>
@@ -983,10 +1006,49 @@ function bindEvents() {
     showToast('已清除 API Key，切回免 Key 內建模式');
   });
 
-  // 報告圖卡生成與下載
-  $('generateReportBtn').addEventListener('click', async () => {
+  // 提交成果給老師 & 報告圖卡生成
+  const checkStudentInfoRequired = () => {
+    const cfg = getCourseConfig();
+    if (!cfg.requireStudentInfo) return true;
+    const { teamName, studentName, studentId } = state.studentInfo;
+    if (!teamName.trim() || !studentName.trim() || !studentId.trim()) {
+      showToast('⚠️ 老師已開啟報到檢查：請先回到 Part 1 填寫隊名、姓名與學號！', 3800);
+      setActiveStep(1);
+      setTimeout(() => $('studentInfoCard').scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+      return false;
+    }
+    return true;
+  };
+
+  const submitCurrentWork = async ({ silent = false } = {}) => {
     init3DIfNeeded();
     const model3DDataUrl = engine3D.captureSnapshot();
+    const res = await recordStudentSubmission({
+      studentInfo: state.studentInfo,
+      design: state.design,
+      layout: state.layout,
+      analysis: state.analysis,
+      originalScore: state.originalScore,
+      lastTestResult: state.lastTestResult,
+      groupPhotoDataUrl: state.groupPhotoDataUrl,
+      model3DDataUrl
+    });
+    if (!silent) {
+      showToast(res.cloudSynced
+        ? '📤 已成功提交給老師並同步至雲端試算表！'
+        : '📤 已成功提交本組成果至老師後台管理系統！');
+    }
+    return { ...res, model3DDataUrl };
+  };
+
+  $('submitToTeacherBtn').addEventListener('click', async () => {
+    if (!checkStudentInfoRequired()) return;
+    await submitCurrentWork({ silent: false });
+  });
+
+  $('generateReportBtn').addEventListener('click', async () => {
+    if (!checkStudentInfoRequired()) return;
+    const { model3DDataUrl } = await submitCurrentWork({ silent: true });
     const dataUrl = await generateGroupReportDataUrl({
       studentInfo: state.studentInfo,
       design: state.design,
@@ -1002,6 +1064,242 @@ function bindEvents() {
     state.latestReportDataUrl = dataUrl;
     $('reportPreviewImg').src = dataUrl;
     $('reportModal').classList.add('open');
+    showToast('✓ 已生成報告並自動記錄本組成果至老師後台！');
+  });
+
+  // ========================================================================
+  // 老師後台管理系統（登入、總覽、規範設定、密碼管理）
+  // ========================================================================
+  const renderAdminDashboard = () => {
+    const allSubs = loadSubmissions();
+    const sum = computeClassSummary(allSubs);
+
+    $('kpiTotalGroups').textContent = `${sum.totalGroups} 組`;
+    $('kpiProgramSplit').textContent = `餐飲 ${sum.culinaryCount} ｜ 營建 ${sum.constructionCount}`;
+    $('kpiTotalBricks').textContent = `${sum.sumBricksWithBuffer} 塊`;
+    $('kpiTotalIcing').textContent = `${sum.sumIcingGrams} g`;
+    $('kpiAvgScore').textContent = `${sum.avgScore} 分`;
+    $('kpiCompliantCount').textContent = `裝箱合規 ${sum.compliantCount} / ${sum.totalGroups} 組`;
+
+    const filterProg = $('adminFilterProgram').value;
+    const sortBy = $('adminSortBy').value;
+
+    let filtered = allSubs.filter(s => filterProg === 'all' || s.program === filterProg);
+    if (sortBy === 'score') filtered.sort((a, b) => b.finalScore - a.finalScore);
+    else if (sortBy === 'bricks') filtered.sort((a, b) => b.totalBricksWithBuffer - a.totalBricksWithBuffer);
+
+    const listEl = $('adminSubmissionsList');
+    listEl.innerHTML = '';
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `
+        <div style="text-align:center; padding:26px 14px; color:var(--cocoa-muted); background:var(--bg-cream); border-radius:12px; border:1.5px dashed var(--border-warm);">
+          <p style="font-weight:800; font-size:0.95rem;">目前尚無符合條件的學生繳交紀錄</p>
+          <p style="font-size:0.8rem; margin-top:4px;">學生在 Part 3 點選「提交成果給老師」或「生成認證報告」後會自動出現在這裡，您也可以點上方「✨ 載入示範班級資料」立即體驗！</p>
+        </div>
+      `;
+    } else {
+      for (const item of filtered) {
+        const card = document.createElement('div');
+        card.className = 'sub-card';
+        const progIcon = item.program === '營建學程' ? '🏗️' : '🍰';
+        const compBadge = item.compliant
+          ? '<span class="pill-tag safe">✓ 裝箱合規</span>'
+          : '<span class="pill-tag danger">⚠️ 尺寸超界</span>';
+        const diff = item.finalScore - item.originalScore;
+        const diffStr = diff > 0 ? ` (+${diff})` : '';
+
+        card.innerHTML = `
+          <div class="sub-card-top">
+            <div>
+              <strong style="font-size:0.96rem;">${progIcon} ${item.teamName}</strong>
+              <span style="font-size:0.8rem; color:var(--cocoa-muted); margin-left:6px;">${item.program}・${item.studentName}（${item.studentId}）</span>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${compBadge}
+              <span class="pill-tag warm">評級 ${item.grade}・${item.finalScore} 分${diffStr}</span>
+              <button class="btn btn-secondary btn-sm del-sub-btn" type="button" title="刪除此筆紀錄">✕</button>
+            </div>
+          </div>
+          <div class="sub-card-body">
+            <div style="font-size:0.8rem; color:var(--cocoa-ink); line-height:1.6;">
+              <div><strong>作品：</strong>${item.title}（${item.orientation}｜${item.dimsText}）</div>
+              <div><strong>磚塊備料：</strong><strong style="color:var(--ginger-dark);">${item.totalBricksWithBuffer} 塊</strong>（淨需 ${item.netBricks}：主牆 ${item.wallBricks}＋山形 ${item.gableBricks}＋補強 ${item.reinforceBricks}｜糖霜 ${item.icingGrams}g）</div>
+              <div><strong>振動實測：</strong>${item.testSummary}｜<span style="color:var(--cocoa-muted);">提交：${item.submittedAt}</span></div>
+              <div class="sub-grade-row">
+                <input class="input-text sub-grade-input" style="margin-top:0; padding:6px 8px; font-size:0.82rem;" type="text" placeholder="評分" value="${item.teacherGrade || ''}" />
+                <input class="input-text sub-note-input" style="margin-top:0; padding:6px 8px; font-size:0.82rem;" type="text" placeholder="輸入老師評語或備註..." value="${item.teacherNote || ''}" />
+                <button class="btn btn-blueprint btn-sm save-fb-btn" type="button">儲存</button>
+              </div>
+            </div>
+            <div class="sub-thumbs">
+              ${item.groupPhotoThumb ? `<img src="${item.groupPhotoThumb}" alt="組別合照" title="組別即時合照" />` : ''}
+              ${item.modelThumb ? `<img src="${item.modelThumb}" alt="3D模型" title="3D結構截圖" />` : ''}
+            </div>
+          </div>
+        `;
+
+        card.querySelector('.save-fb-btn').addEventListener('click', () => {
+          updateSubmissionFeedback(item.id, {
+            teacherGrade: card.querySelector('.sub-grade-input').value,
+            teacherNote: card.querySelector('.sub-note-input').value
+          });
+          showToast(`已儲存「${item.teamName}」的教師評分與評語！`);
+        });
+        card.querySelector('.del-sub-btn').addEventListener('click', () => {
+          deleteSubmission(item.id);
+          renderAdminDashboard();
+          showToast('已刪除該筆繳交紀錄');
+        });
+        listEl.appendChild(card);
+      }
+    }
+
+    // 同步課程規範表單
+    const cfg = getCourseConfig();
+    $('cfgBoardWidth').value = cfg.boardWidth;
+    $('cfgBoardDepth').value = cfg.boardDepth;
+    $('cfgMaxHeight').value = cfg.maxHeight;
+    $('cfgClampMargin').value = cfg.clampMarginX;
+    $('cfgBufferPct').value = cfg.bufferPercent;
+    $('cfgRequireStudent').checked = cfg.requireStudentInfo;
+    $('cfgWebhookUrl').value = cfg.webhookUrl;
+    $('gasCodeSnippet').textContent = GOOGLE_SHEET_SCRIPT_SAMPLE;
+  };
+
+  const openAdminDashboard = () => {
+    $('adminLoginModal').classList.remove('open');
+    renderAdminDashboard();
+    $('adminDashboardModal').classList.add('open');
+  };
+
+  const setAdminTab = (tab) => {
+    $('adminTabSubsBtn').classList.toggle('active', tab === 'subs');
+    $('adminTabRulesBtn').classList.toggle('active', tab === 'rules');
+    $('adminTabSecBtn').classList.toggle('active', tab === 'sec');
+    $('adminPanelSubs').style.display = tab === 'subs' ? 'block' : 'none';
+    $('adminPanelRules').style.display = tab === 'rules' ? 'block' : 'none';
+    $('adminPanelSec').style.display = tab === 'sec' ? 'block' : 'none';
+  };
+
+  $('openAdminBtn').addEventListener('click', () => {
+    if (adminSessionAuthed) {
+      openAdminDashboard();
+      return;
+    }
+    $('adminPasswordInput').value = '';
+    $('adminLoginError').style.display = 'none';
+    $('adminLoginModal').classList.add('open');
+    setTimeout(() => $('adminPasswordInput').focus(), 80);
+  });
+
+  const handleAdminLogin = () => {
+    if (verifyAdminPassword($('adminPasswordInput').value)) {
+      adminSessionAuthed = true;
+      $('adminLoginError').style.display = 'none';
+      openAdminDashboard();
+      showToast('🔓 歡迎進入老師後台管理系統！');
+    } else {
+      $('adminLoginError').style.display = 'block';
+      $('adminPasswordInput').select();
+    }
+  };
+
+  $('adminLoginSubmitBtn').addEventListener('click', handleAdminLogin);
+  $('adminPasswordInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') handleAdminLogin();
+  });
+  $('closeAdminLoginBtn').addEventListener('click', () => $('adminLoginModal').classList.remove('open'));
+  $('cancelAdminLoginBtn').addEventListener('click', () => $('adminLoginModal').classList.remove('open'));
+
+  $('closeAdminDashBtn').addEventListener('click', () => $('adminDashboardModal').classList.remove('open'));
+  $('adminLogoutBtn').addEventListener('click', () => {
+    adminSessionAuthed = false;
+    $('adminDashboardModal').classList.remove('open');
+    showToast('已登出老師後台');
+  });
+
+  $('adminTabSubsBtn').addEventListener('click', () => setAdminTab('subs'));
+  $('adminTabRulesBtn').addEventListener('click', () => setAdminTab('rules'));
+  $('adminTabSecBtn').addEventListener('click', () => setAdminTab('sec'));
+
+  $('adminFilterProgram').addEventListener('change', renderAdminDashboard);
+  $('adminSortBy').addEventListener('change', renderAdminDashboard);
+  $('adminSeedDemoBtn').addEventListener('click', () => {
+    seedDemoSubmissions();
+    renderAdminDashboard();
+    showToast('✨ 已載入 3 組跨域示範資料！');
+  });
+  $('adminExportCsvBtn').addEventListener('click', () => {
+    const subs = loadSubmissions();
+    if (subs.length === 0) {
+      showToast('目前尚無繳交資料可匯出');
+      return;
+    }
+    exportSubmissionsCsv(subs);
+    showToast('⬇️ 已匯出 Excel 相容 CSV 全班成績與備料總表！');
+  });
+  $('adminClearAllBtn').addEventListener('click', () => {
+    if (!window.confirm('確定要清空老師後台的所有本機繳交紀錄嗎？此動作無法復原。')) return;
+    clearAllSubmissions();
+    renderAdminDashboard();
+    showToast('已清空本機繳交紀錄');
+  });
+
+  $('saveCourseCfgBtn').addEventListener('click', () => {
+    saveCourseConfig({
+      boardWidth: $('cfgBoardWidth').value,
+      boardDepth: $('cfgBoardDepth').value,
+      maxHeight: $('cfgMaxHeight').value,
+      clampMarginX: $('cfgClampMargin').value,
+      bufferPercent: $('cfgBufferPct').value,
+      requireStudentInfo: $('cfgRequireStudent').checked,
+      webhookUrl: $('cfgWebhookUrl').value
+    });
+    recomputeAndRender();
+    renderAdminDashboard();
+    showToast('💾 課程規範已儲存並立即套用！');
+  });
+
+  $('copyStudentShareUrlBtn').addEventListener('click', async () => {
+    const webhook = $('cfgWebhookUrl').value.trim();
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const shareUrl = webhook ? `${base}?webhook=${encodeURIComponent(webhook)}` : base;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('🔗 已複製學生專屬連結！分享給全班即可自動同步至您的試算表');
+    } catch {
+      window.prompt('請複製以下學生專屬連結：', shareUrl);
+    }
+  });
+
+  $('resetCourseCfgBtn').addEventListener('click', () => {
+    resetCourseConfig();
+    recomputeAndRender();
+    renderAdminDashboard();
+    showToast('↺ 已恢復預設規範（19.5×19.5×30 cm・左右 3cm 夾具・10% 損耗）');
+  });
+
+  $('changeAdminPassBtn').addEventListener('click', () => {
+    const p1 = $('newAdminPassInput').value.trim();
+    const p2 = $('confirmAdminPassInput').value.trim();
+    if (p1 !== p2) {
+      showToast('❌ 兩次輸入的新密碼不一致！');
+      return;
+    }
+    const res = updateAdminPassword(p1);
+    if (!res.ok) {
+      showToast(`❌ ${res.message}`);
+      return;
+    }
+    $('newAdminPassInput').value = '';
+    $('confirmAdminPassInput').value = '';
+    showToast('🔑 老師後台密碼已更新成功！');
+  });
+
+  $('resetAdminPassBtn').addEventListener('click', () => {
+    resetAdminPassword();
+    showToast('↺ 已將老師後台密碼重設回 teacher888');
   });
 
   $('closeReportModalBtn').addEventListener('click', () => $('reportModal').classList.remove('open'));
