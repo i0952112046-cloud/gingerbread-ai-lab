@@ -1,6 +1,6 @@
 // ==========================================================================
 // 三分力學七分甜 — 主應用程式狀態管理與互動控制中心
-// 整合 20×20×30 cm 外盒限界、左右各 3 cm 夾具淨空與 ZH-VB60S 經濟型機械振動測試系統
+// 整合：學生學程/隊名/姓名/學號、19.5×19.5×30 裝箱限界、山形計磚、ZH-VB60S、即時團隊合照
 // ==========================================================================
 
 import { CWA_INTENSITIES, SAMPLE_PRESETS, VIBRATION_MACHINE, BOX_CONSTRAINTS } from './constants.js';
@@ -16,22 +16,46 @@ import {
 import { Gingerbread3DEngine } from './scene3d.js';
 import { generateGroupReportDataUrl } from './reportCard.js';
 
+const STORAGE_KEY_STUDENT = 'gingerbread_student_info_v1';
+
+function loadStudentInfo() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STUDENT);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        program: parsed.program === '營建學程' ? '營建學程' : '餐飲學程',
+        teamName: String(parsed.teamName || ''),
+        studentName: String(parsed.studentName || ''),
+        studentId: String(parsed.studentId || '')
+      };
+    }
+  } catch { /* ignore */ }
+  return { program: '餐飲學程', teamName: '', studentName: '', studentId: '' };
+}
+
+function persistStudentInfo(info) {
+  try {
+    localStorage.setItem(STORAGE_KEY_STUDENT, JSON.stringify(info));
+  } catch { /* ignore */ }
+}
+
 // --- 全域應用狀態 ---
 const state = {
   activeStep: 1,
-  groupName: '第 1 組',
+  studentInfo: loadStudentInfo(),
   design: structuredClone(SAMPLE_PRESETS[0].design),
   originalDesign: null,
   originalScore: null,
   appliedFixes: [],
   layout: null,
   analysis: null,
-  // Part 3 測試模式：預設對標實體 ZH-VB60S 機械振動測試系統
   testMode: 'machine', // 'machine' | 'earthquake'
   machineFreqHz: 25,
   machineAmpMmPP: 2.0,
   selectedIntensityId: '5+',
   uploadedDataUrl: null,
+  groupPhotoDataUrl: null,
   lastUploadedImg: null,
   lastBoxInfo: { minX: 0.16, maxX: 0.84, minY: 0.14, maxY: 0.88 },
   lastTestResult: null,
@@ -41,6 +65,11 @@ const state = {
 
 let engine3D = null;
 let toastTimer = null;
+
+// 即時自拍鏡頭控制
+let liveStream = null;
+let cameraFacingMode = 'user'; // 'user' 前鏡頭 | 'environment' 後鏡頭
+let countdownTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -52,21 +81,36 @@ function showToast(msg, duration = 2800) {
   toastTimer = setTimeout(() => el.classList.remove('show'), duration);
 }
 
+function syncStudentInfoUI() {
+  const { program, teamName, studentName, studentId } = state.studentInfo;
+  $('progCulinaryBtn').classList.toggle('active', program === '餐飲學程');
+  $('progConstructionBtn').classList.toggle('active', program === '營建學程');
+  $('teamNameInput').value = teamName;
+  $('studentNameInput').value = studentName;
+  $('studentIdInput').value = studentId;
+
+  const icon = program === '餐飲學程' ? '🍰' : '🏗️';
+  const labelParts = [teamName.trim(), studentName.trim()].filter(Boolean);
+  $('headerStudentBadge').textContent = labelParts.length
+    ? `${icon} ${program}｜${labelParts.join('・')}`
+    : `${icon} ${program}｜點此填寫隊名姓名`;
+}
+
 /**
- * 一鍵自動縮放至符合 20×20×30 cm 裝箱與左右各 3 cm 夾具淨空（實際總寬 ≤ 14 cm）
+ * 一鍵自動縮放至符合 19.5×19.5×30 cm 裝箱限界與左右各 3 cm 夾具淨空（實際總寬 ≤ 13.5 cm）
  */
 function autoFitDesignToCompliance() {
   const d = structuredClone(state.design);
   d.width = Math.min(d.width, 12);
-  d.depth = Math.min(d.depth, d.reinforcements?.buttresses ? 15 : 18);
+  d.depth = Math.min(d.depth, d.reinforcements?.buttresses ? 14.5 : 17.5);
   const maxWallH = d.roofType === 'steep' ? 19 : 22;
   d.wallHeight = Math.min(d.wallHeight, maxWallH);
   state.design = d;
-  if (!state.appliedFixes.includes('縮放至 20×20×30 裝箱與夾具淨空')) {
-    state.appliedFixes.push('縮放至 20×20×30 裝箱與夾具淨空');
+  if (!state.appliedFixes.includes('縮放至 19.5×19.5×30 裝箱與夾具淨空')) {
+    state.appliedFixes.push('縮放至 19.5×19.5×30 裝箱與夾具淨空');
   }
   recomputeAndRender();
-  showToast('已自動調整至符合 20×20×30 cm 外盒與左右 3 cm 夾具淨空！');
+  showToast('已自動調整至符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空！');
 }
 
 // ==========================================================================
@@ -105,21 +149,26 @@ function syncPart1UI() {
   $('totalWeightNum').textContent = layout.metrics.totalWeightGrams;
 
   $('bomWalls').textContent = `${layout.counts.walls} 塊`;
-  $('bomRoof').textContent = '不計磚';
-  $('bomRoofSub').textContent = `學生自製（估約 ${layout.metrics.customRoofMass} g）`;
+  const gableCount = layout.counts.gable ?? 0;
+  $('bomRoof').textContent = `${gableCount} 塊`;
+  $('bomRoofSub').textContent = gableCount > 0
+    ? `山形面積計磚・屋頂大平面不計磚`
+    : `平/四坡頂無山牆・屋頂大平面不計磚`;
   $('bomExtra').textContent = `${layout.counts.reinforcement} 塊`;
-  $('bomCourses').textContent = `${layout.counts.courses} 層`;
+  $('bomCourses').textContent = layout.counts.gableCourses
+    ? `${layout.counts.courses}+${layout.counts.gableCourses} 層`
+    : `${layout.counts.courses} 層`;
 
-  // 20×20×30 cm 外盒與左右 3 cm 夾具淨空合規檢核卡
+  // 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空合規檢核卡
   const comp = layout.compliance;
   const compBox = $('complianceBoxPart1');
   compBox.classList.toggle('violation', !comp.ok);
   $('autoFitComplianceBtn').style.display = comp.ok ? 'none' : 'inline-flex';
   $('complianceTitlePart1').textContent = comp.ok
-    ? '✓ 符合 20×20×30 cm 裝箱與左右 3 cm 夾具淨空規範'
-    : '⚠️ 尺寸超界！侵犯左右 3 cm 夾具區或超過 20×20×30 cm 外盒';
+    ? '✓ 符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空規範'
+    : '⚠️ 尺寸超界！侵犯左右 3 cm 夾具區或超過 19.5×19.5×30 cm 限界';
   $('complianceDescPart1').textContent = comp.ok
-    ? `底板 20×20 cm 左右已安全留空各 ${comp.leftClearanceCm} cm（規定 ≥ 3.0 cm），可直接鎖固於 ZH-VB60S 振動測試台並裝入保護盒！`
+    ? `底板 19.5×19.5 cm 左右已安全留空各 ${comp.leftClearanceCm} cm（規定 ≥ 3.0 cm），可直接鎖固於 ZH-VB60S 振動測試台並裝入保護盒！`
     : comp.issues.join('；');
   $('complianceDimsPart1').innerHTML = `
     <span>實測總寬(含屋簷): <strong>${layout.metrics.actualSpanX}</strong> / ${BOX_CONSTRAINTS.maxBuildWidth} cm</span>
@@ -127,7 +176,6 @@ function syncPart1UI() {
     <span>實測總高: <strong>${layout.metrics.totalHeight}</strong> / ${BOX_CONSTRAINTS.maxHeight} cm</span>
   `;
 
-  // 磚塊方向推薦與選中態
   const rec = layout.orientAdvice.recommended;
   const activeOrient = layout.orientation.id;
   $('orientFlatBtn').classList.toggle('active', activeOrient === 'flat');
@@ -136,7 +184,6 @@ function syncPart1UI() {
   $('orientEdgeBtn').classList.toggle('recommended', rec === 'edge');
   $('orientReasonText').textContent = layout.orientAdvice.reason;
 
-  // 同步滑桿與下拉表單
   $('inputWidth').value = design.width;
   $('valWidth').textContent = `${design.width} cm`;
   $('inputDepth').value = design.depth;
@@ -174,7 +221,7 @@ function syncPart2UI() {
 
   $('seismicHeadline').textContent = `評級 ${analysis.grade}｜ZH-VB60S 耐受 ${analysis.maxMachineG} g・台灣 ${analysis.maxSurvived.label}`;
   $('seismicSummaryText').textContent = !layout.compliance.ok
-    ? '⚠️ 請先修正超出左右 3 cm 夾具淨空或 20×20×30 cm 外盒的尺寸問題，再進行上機實測！'
+    ? '⚠️ 請先修正超出左右 3 cm 夾具淨空或 19.5×19.5×30 cm 限界盒框的尺寸問題，再進行上機實測！'
     : (analysis.totalScore >= 85
       ? `結構相當穩固（自然共振點約 ${analysis.resonanceHz} Hz），快到 Part 3 挑戰 ZH-VB60S 15→60 Hz 掃頻吧！`
       : '已標出高風險應力區域，點擊下方「套用建議」可即時查看 3D 補強變化（已自動避開左右 3 cm 夾具區）。');
@@ -214,7 +261,7 @@ function syncPart2UI() {
           <strong>🏆 完美抗震結構！完全合規且無顯著弱點</strong>
           <span class="pill-tag safe">S 級建築師</span>
         </div>
-        <p style="margin-bottom:0;">完全符合 20×20×30 cm 外盒與左右 3 cm 夾具淨空，且各項力學指標均達高標準，立刻前往 Part 3 挑戰 ZH-VB60S 滿頻測試！</p>
+        <p style="margin-bottom:0;">完全符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空，且各項力學指標均達高標準，立刻前往 Part 3 挑戰 ZH-VB60S 滿頻測試！</p>
       </div>
     `;
   } else {
@@ -250,7 +297,6 @@ function syncPart2UI() {
 function syncPart3UI() {
   const { layout, analysis } = state;
 
-  // 合規警示
   const alertEl = $('complianceAlertPart3');
   if (layout && !layout.compliance.ok) {
     alertEl.style.display = 'block';
@@ -259,7 +305,6 @@ function syncPart3UI() {
     alertEl.style.display = 'none';
   }
 
-  // 模式切換呈現
   const isMachine = state.testMode === 'machine';
   $('tabMachineBtn').classList.toggle('active', isMachine);
   $('tabQuakeBtn').classList.toggle('active', !isMachine);
@@ -269,7 +314,6 @@ function syncPart3UI() {
   $('startShakeBtn').textContent = isMachine ? '⚡ 啟動定頻振動測試' : '⚡ 啟動選定震度測試';
   $('startRampBtn').textContent = isMachine ? '📈 15→60Hz 掃頻共振' : '📈 3→7 級極限測試';
 
-  // ZH-VB60S 數值顯示
   $('predResonanceHz').textContent = `${analysis?.resonanceHz ?? '--'} Hz（預估耐受 ${analysis?.maxMachineG ?? '--'} g）`;
   $('inputMachineFreq').value = state.machineFreqHz;
   $('valMachineFreq').textContent = `${state.machineFreqHz} Hz`;
@@ -288,7 +332,7 @@ function syncPart3UI() {
 }
 
 // ==========================================================================
-// 2. 步驟切換
+// 2. 步驟切換與 3D 引擎初始化
 // ==========================================================================
 function setActiveStep(step) {
   state.activeStep = Number(step);
@@ -326,14 +370,14 @@ function init3DIfNeeded() {
 }
 
 // ==========================================================================
-// 3. 上傳圖片與範例處理
+// 3. 上傳圖片、範例處理 & 即時團隊合照相機
 // ==========================================================================
 async function processImageDataUrl(dataUrl, presetOverride = null) {
   state.uploadedDataUrl = dataUrl;
   $('uploadPreviewWrap').classList.add('has-image');
   $('reanalyzeBtn').disabled = false;
   $('visionBadge').textContent = 'AI 辨識分析中...';
-  $('aiInsightText').textContent = '正在分析圖稿比例、屋頂斜率、開窗位置，並檢核 20×20×30 cm 與左右 3 cm 夾具淨空...';
+  $('aiInsightText').textContent = '正在分析圖稿比例、屋頂山形與開窗位置，並檢核 19.5×19.5×30 cm 與左右 3 cm 夾具淨空...';
 
   try {
     if (presetOverride) {
@@ -400,8 +444,94 @@ function handleFileUpload(file) {
   reader.readAsDataURL(file);
 }
 
+function setGroupPhoto(dataUrl) {
+  state.groupPhotoDataUrl = dataUrl;
+  $('selfiePreviewImg').src = dataUrl;
+  $('selfiePreviewWrap').classList.add('has-photo');
+  const tag = $('selfieStatusTag');
+  tag.textContent = '✓ 已完成組別合照';
+  tag.className = 'pill-tag safe';
+  showToast('📸 組別合照已儲存！生成報告時將自動印在報告中！');
+}
+
+function handleSelfieFileUpload(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    showToast('請選擇合照圖片檔案');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      setGroupPhoto(c.toDataURL('image/jpeg', 0.9));
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function startLiveCamera() {
+  stopLiveCamera();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast('此瀏覽器不支援網頁即時鏡頭，請改點「📷 手機相機拍合照」', 3600);
+    return false;
+  }
+  try {
+    liveStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: cameraFacingMode, width: { ideal: 1280 }, height: { ideal: 960 } },
+      audio: false
+    });
+    const video = $('liveCameraVideo');
+    video.srcObject = liveStream;
+    video.classList.toggle('mirrored', cameraFacingMode === 'user');
+    await video.play();
+    return true;
+  } catch (err) {
+    console.warn('無法開啟即時相機：', err);
+    showToast('無法開啟即時相機（請允許權限，或改點「📷 手機相機拍合照」）', 3800);
+    return false;
+  }
+}
+
+function stopLiveCamera() {
+  clearInterval(countdownTimer);
+  $('countdownOverlay').classList.remove('show');
+  if (liveStream) {
+    liveStream.getTracks().forEach(t => t.stop());
+    liveStream = null;
+  }
+  const video = $('liveCameraVideo');
+  if (video) video.srcObject = null;
+}
+
+function captureFromLiveVideo() {
+  const video = $('liveCameraVideo');
+  if (!video || !video.videoWidth) {
+    showToast('鏡頭尚未就緒，請稍候再拍');
+    return;
+  }
+  const c = document.createElement('canvas');
+  c.width = video.videoWidth;
+  c.height = video.videoHeight;
+  const ctx = c.getContext('2d');
+  if (cameraFacingMode === 'user') {
+    ctx.translate(c.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(video, 0, 0, c.width, c.height);
+  setGroupPhoto(c.toDataURL('image/jpeg', 0.92));
+  stopLiveCamera();
+  $('cameraModal').classList.remove('open');
+}
+
 // ==========================================================================
-// 4. Part 3 波形繪製與雙模式振動測試（ZH-VB60S 機械振動 ＋ 台灣地震）
+// 4. Part 3 波形繪製與雙模式振動測試
 // ==========================================================================
 function drawSeismograph(waveVal = 0, isDanger = false) {
   state.seismoHistory.push(waveVal);
@@ -502,14 +632,13 @@ function runVibrationTest(isSecondarySweepOrRamp = false) {
           $('shakeStatusPill').textContent = `✓ 通過 ${res.maxPassedFreqHz} Hz 認證`;
           banner.className = 'test-result-banner show pass';
           titleEl.textContent = `🏆 完美通過 ZH-VB60S ${modeLabel}！（峰值 ${res.peakAccelG} g・完整度 ${res.integrity}%）`;
-          bodyEl.textContent = `薑餅屋順利克服共振區考驗，最大位移僅 ${res.peakDriftMm} mm！快點擊下方生成你們組別的抗震建築認證報告圖卡吧！`;
+          bodyEl.textContent = `薑餅屋順利克服共振區考驗，最大位移僅 ${res.peakDriftMm} mm！快拍張團隊合照並生成你們組別的抗震認證報告吧！`;
         }
       }
     });
     return;
   }
 
-  // 模式 B：台灣地震震度分級模擬
   const intensity = CWA_INTENSITIES.find(i => i.id === state.selectedIntensityId) || CWA_INTENSITIES[3];
   $('shakeStatusPill').textContent = isSecondarySweepOrRamp ? '3→7級極限地震測試中...' : `${intensity.label} 地震測試中...`;
 
@@ -577,10 +706,32 @@ function refreshAiBadge() {
 }
 
 function bindEvents() {
-  $('groupNameInput').addEventListener('input', (e) => {
-    state.groupName = e.target.value.trim() || '第 1 組';
+  // 學生個人與隊伍資訊（餐飲學程 / 營建學程、隊名、姓名、學號）
+  const setProgram = (prog) => {
+    state.studentInfo.program = prog;
+    persistStudentInfo(state.studentInfo);
+    syncStudentInfoUI();
+  };
+  $('progCulinaryBtn').addEventListener('click', () => setProgram('餐飲學程'));
+  $('progConstructionBtn').addEventListener('click', () => setProgram('營建學程'));
+
+  const bindStudentField = (id, key) => {
+    $(id).addEventListener('input', (e) => {
+      state.studentInfo[key] = e.target.value;
+      persistStudentInfo(state.studentInfo);
+      syncStudentInfoUI();
+    });
+  };
+  bindStudentField('teamNameInput', 'teamName');
+  bindStudentField('studentNameInput', 'studentName');
+  bindStudentField('studentIdInput', 'studentId');
+
+  $('headerStudentBadge').addEventListener('click', () => {
+    setActiveStep(1);
+    setTimeout(() => $('studentInfoCard').scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
   });
 
+  // 步驟切換
   document.querySelectorAll('.step-tab, .mobile-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => setActiveStep(Number(btn.dataset.step)));
   });
@@ -589,7 +740,6 @@ function bindEvents() {
   $('goPart3Btn').addEventListener('click', () => setActiveStep(3));
   $('backPart2Btn').addEventListener('click', () => setActiveStep(2));
 
-  // 合規自動縮放按鈕
   $('autoFitComplianceBtn').addEventListener('click', autoFitDesignToCompliance);
   $('autoFitPart3Btn').addEventListener('click', autoFitDesignToCompliance);
 
@@ -638,7 +788,7 @@ function bindEvents() {
     showToast('已切換為「薄牆立砌（厚 1.0 cm・層高 1.5 cm）」');
   });
 
-  // 尺寸參數微調
+  // 參數微調
   const bindRange = (id, key) => {
     $(id).addEventListener('input', (e) => {
       state.design[key] = Number(e.target.value);
@@ -685,7 +835,7 @@ function bindEvents() {
   bindToggleChip('toggleBlueprintBtn', 'blueprint');
   $('resetCameraBtn').addEventListener('click', () => engine3D?.resetCamera());
 
-  // Part 3 模式切換（ZH-VB60S vs 台灣地震）
+  // Part 3 模式切換
   $('tabMachineBtn').addEventListener('click', () => {
     state.testMode = 'machine';
     syncPart3UI();
@@ -721,7 +871,6 @@ function bindEvents() {
     syncPart3UI();
   });
 
-  // 台灣地震震度按鈕
   const intGrid = $('intensityGrid');
   CWA_INTENSITIES.forEach((lvl) => {
     const btn = document.createElement('button');
@@ -753,6 +902,42 @@ function bindEvents() {
     $('testResultBanner').className = 'test-result-banner';
   });
 
+  // 即時組別合照相機事件
+  $('selfieCaptureInput').addEventListener('change', (e) => handleSelfieFileUpload(e.target.files?.[0]));
+  $('selfieGalleryInput').addEventListener('change', (e) => handleSelfieFileUpload(e.target.files?.[0]));
+
+  $('openLiveCameraBtn').addEventListener('click', async () => {
+    $('cameraModal').classList.add('open');
+    const ok = await startLiveCamera();
+    if (!ok) $('cameraModal').classList.remove('open');
+  });
+  $('closeCameraModalBtn').addEventListener('click', () => {
+    stopLiveCamera();
+    $('cameraModal').classList.remove('open');
+  });
+  $('flipCameraBtn').addEventListener('click', async () => {
+    cameraFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
+    await startLiveCamera();
+  });
+  $('shutterNowBtn').addEventListener('click', () => captureFromLiveVideo());
+  $('shutterTimerBtn').addEventListener('click', () => {
+    clearInterval(countdownTimer);
+    let sec = 3;
+    const overlay = $('countdownOverlay');
+    overlay.textContent = String(sec);
+    overlay.classList.add('show');
+    countdownTimer = setInterval(() => {
+      sec--;
+      if (sec <= 0) {
+        clearInterval(countdownTimer);
+        overlay.classList.remove('show');
+        captureFromLiveVideo();
+      } else {
+        overlay.textContent = String(sec);
+      }
+    }, 900);
+  });
+
   // AI Settings Modal
   $('openAiSettingsBtn').addEventListener('click', () => {
     const { apiKey, model } = getAiSettings();
@@ -779,7 +964,7 @@ function bindEvents() {
     init3DIfNeeded();
     const model3DDataUrl = engine3D.captureSnapshot();
     const dataUrl = await generateGroupReportDataUrl({
-      groupName: state.groupName,
+      studentInfo: state.studentInfo,
       design: state.design,
       layout: state.layout,
       analysis: state.analysis,
@@ -787,6 +972,7 @@ function bindEvents() {
       lastTestResult: state.lastTestResult,
       sketchDataUrl: state.uploadedDataUrl,
       model3DDataUrl,
+      groupPhotoDataUrl: state.groupPhotoDataUrl,
       appliedFixes: state.appliedFixes
     });
     state.latestReportDataUrl = dataUrl;
@@ -797,9 +983,11 @@ function bindEvents() {
   $('closeReportModalBtn').addEventListener('click', () => $('reportModal').classList.remove('open'));
   $('downloadReportBtn').addEventListener('click', () => {
     if (!state.latestReportDataUrl) return;
+    const { program, teamName, studentName, studentId } = state.studentInfo;
+    const tag = [program, teamName || '未填隊名', studentName || '未填姓名', studentId].filter(Boolean).join('_');
     const a = document.createElement('a');
     a.href = state.latestReportDataUrl;
-    a.download = `三分力學七分甜_${state.groupName}_ZH-VB60S抗震報告.png`;
+    a.download = `三分力學七分甜_${tag}_抗震報告.png`;
     a.click();
     showToast('報告圖卡已開始下載！');
   });
@@ -815,6 +1003,7 @@ function bindEvents() {
 
 function bootstrap() {
   refreshAiBadge();
+  syncStudentInfoUI();
   bindEvents();
   drawSeismograph(0);
 

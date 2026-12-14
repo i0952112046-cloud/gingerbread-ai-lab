@@ -161,24 +161,22 @@ export class Gingerbread3DEngine {
     tablePlate.receiveShadow = true;
     this.shakeGroup.add(tablePlate);
 
-    // 3. 20 × 20 cm 薑餅屋專用底板（含中央 14×20 cm 安全建築區 ＋ 左右各 3 cm 紅白斜紋夾具禁建區！）
-    const boardW = BOX_CONSTRAINTS.boardWidth; // 20 cm
-    const boardD = BOX_CONSTRAINTS.boardDepth; // 20 cm
+    // 3. 19.5 × 19.5 cm 薑餅屋專用裝箱限界底板（含中央 13.5×19.5 cm 安全區 ＋ 左右各 3 cm 紅白斜紋夾具禁建區！）
+    const boardW = BOX_CONSTRAINTS.boardWidth; // 19.5 cm
+    const boardD = BOX_CONSTRAINTS.boardDepth; // 19.5 cm
 
     const boardCanvas = document.createElement('canvas');
     boardCanvas.width = 1024;
     boardCanvas.height = 1024;
     const ctx = boardCanvas.getContext('2d');
 
-    // 中央 14×20 cm 建築藍圖安全區
     ctx.fillStyle = '#1F3B57';
     ctx.fillRect(0, 0, 1024, 1024);
 
-    // 1 cm 網格線 (1024 / 20 = 51.2 px per cm)
     const pxPerCm = 1024 / boardW;
     ctx.strokeStyle = 'rgba(135, 198, 245, 0.25)';
     ctx.lineWidth = 2;
-    for (let cm = 0; cm <= 20; cm++) {
+    for (let cm = 0; cm <= Math.ceil(boardW); cm++) {
       const p = cm * pxPerCm;
       ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, 1024); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(1024, p); ctx.stroke();
@@ -227,10 +225,10 @@ export class Gingerbread3DEngine {
 
     // 中央區標註尺寸
     ctx.fillStyle = '#FFD58A';
-    ctx.font = 'bold 28px monospace';
+    ctx.font = 'bold 26px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('可建區 14 × 20 cm  (ZH-VB60S 鎖固底板 20×20)', 512, 46);
-    ctx.fillText('◀ 3cm ▶       14 cm 建築淨寬       ◀ 3cm ▶', 512, 996);
+    ctx.fillText('可建區 13.5 × 19.5 cm (裝箱限界 19.5×19.5)', 512, 46);
+    ctx.fillText('◀ 3cm ▶      13.5 cm 建築淨寬      ◀ 3cm ▶', 512, 996);
 
     const boardTex = new THREE.CanvasTexture(boardCanvas);
     boardTex.anisotropy = 4;
@@ -449,35 +447,19 @@ export class Gingerbread3DEngine {
       icing.position.set(0, roofY + 0.76, 0);
       this.slabGroup.add(icing);
     } else if (design.roofType === 'gable' || design.roofType === 'steep') {
-      // 學生自製前後山牆三角薑餅片（不計入磚塊數！）
-      const gableShape = new THREE.Shape();
-      gableShape.moveTo(-W / 2, 0);
-      gableShape.lineTo(W / 2, 0);
-      gableShape.lineTo(0, roofH);
-      gableShape.closePath();
-      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.55, bevelEnabled: false });
-      const frontGable = new THREE.Mesh(gableGeo, slabMat);
-      frontGable.position.set(0, roofY, D / 2 - 0.65);
-      frontGable.castShadow = true;
-      this.slabGroup.add(frontGable);
-      const backGable = new THREE.Mesh(gableGeo, slabMat);
-      backGable.position.set(0, roofY, -D / 2 + 0.1);
-      backGable.castShadow = true;
-      this.slabGroup.add(backGable);
-
-      // 學生自製左右雙坡屋頂薑餅片＋糖霜雪層
+      // 山形三角牆已於 brickEngine 逐磚砌築；此處僅建立學生自製的雙坡大平面薑餅屋頂片＋糖霜雪層
       const halfSpan = W / 2 + ox;
       const slopeLen = Math.hypot(halfSpan, roofH) + 0.3;
       const angle = Math.atan2(roofH, halfSpan);
       for (const dir of [-1, 1]) {
         const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.55, D + oz * 2), slabMat);
-        panel.position.set(dir * (halfSpan / 2), roofY + roofH / 2 + 0.25, 0);
+        panel.position.set(dir * (halfSpan / 2), roofY + roofH / 2 + 0.35, 0);
         panel.rotation.z = dir * (-angle);
         panel.castShadow = true;
         this.slabGroup.add(panel);
 
         const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, D + oz * 2 + 0.1), frostMat);
-        frost.position.set(dir * (halfSpan / 2) + dir * 0.08, roofY + roofH / 2 + 0.56, 0);
+        frost.position.set(dir * (halfSpan / 2) + dir * 0.08, roofY + roofH / 2 + 0.66, 0);
         frost.rotation.z = dir * (-angle);
         this.slabGroup.add(frost);
       }

@@ -12,14 +12,14 @@ export const BRICK_SPEC = {
   bufferRatio: 0.10     // 10% 切磚與損耗備料
 };
 
-// 課程規定之實體裝箱與振動台夾具規範
+// 課程規定之實體裝箱與振動台夾具規範（19.5 × 19.5 × 30 cm 裝箱限界）
 export const BOX_CONSTRAINTS = {
-  boardWidth: 20.0,     // 底板總寬 X (cm)
-  boardDepth: 20.0,     // 底板總深 Z (cm)
+  boardWidth: 19.5,     // 底板與裝箱限界寬 X (cm)
+  boardDepth: 19.5,     // 底板與裝箱限界深 Z (cm)
   maxHeight: 30.0,      // 外盒最高限制 Y (cm)
   clampMarginX: 3.0,    // 左右各內縮 3 cm 夾具固定區（禁止任何建築、屋簷、裝飾）
-  maxBuildWidth: 14.0,  // 20 - 3*2 = 14.0 cm 實際可建築最大總寬度（含屋簷與補強）
-  maxBuildDepth: 20.0   // 前後最大總深度（含屋簷與補強）
+  maxBuildWidth: 13.5,  // 19.5 - 3*2 = 13.5 cm 實際可建築最大總寬度（含屋簷與補強）
+  maxBuildDepth: 19.5   // 前後最大總深度（含屋簷與補強）
 };
 
 // 振弘檢測設備（TALENTS）ZH-VB60S 經濟型機械振動測試系統 實體規格
@@ -73,7 +73,7 @@ export const CWA_INTENSITIES = [
   { id: '7',  label: '7級',  title: '劇震', pga: 820, freq: 4.5, amp: 2.05, minScore: 93, desc: '終極抗震建築師考驗！' }
 ];
 
-// 課堂快速範例藍圖（全數依據 20×20×30 cm 外盒與左右各內縮 3 cm 夾具淨空設計）
+// 課堂快速範例藍圖（全數依據 19.5×19.5×30 cm 裝箱限界與左右各內縮 3 cm 夾具淨空設計）
 export const SAMPLE_PRESETS = [
   {
     id: 'cottage',
@@ -96,7 +96,7 @@ export const SAMPLE_PRESETS = [
         basePlinth: false
       }
     },
-    aiNote: '辨識為符合 20×20×30 cm 裝箱與左右 3 cm 夾具淨空的雙坡斜頂小屋（淨寬 12 cm、深 15 cm），四面外牆採用交丁錯縫砌法，屋頂由學生手工自製（不計磚數）。建議測試 ZH-VB60S 掃頻觀察屋頂交接處受力。'
+    aiNote: '辨識為符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空的雙坡斜頂小屋（淨寬 12 cm、深 15 cm），主牆與前後山形牆面採交丁錯縫砌磚，屋頂大平面由學生手工自製不計磚。'
   },
   {
     id: 'tower',

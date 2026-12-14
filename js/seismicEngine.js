@@ -113,20 +113,20 @@ export function analyzeSeismicStructure(design, layout) {
 
   const weakPoints = [];
 
-  // 優先檢查：是否違反 20×20×30 cm 外盒或左右 3 cm 夾具禁建區！
+  // 優先檢查：是否違反 19.5×19.5×30 cm 裝箱限界或左右 3 cm 夾具禁建區！
   if (layout.compliance && !layout.compliance.ok) {
     weakPoints.push({
       id: 'fix_compliance',
       severity: 'high',
       zone: 'base_corners',
-      zoneLabel: '外盒與夾具淨空',
-      title: '⚠️ 尺寸違反裝箱（20×20×30 cm）或左右 3 cm 夾具淨空規範',
-      diagnosis: `${layout.compliance.issues.join('；')}。實體放上 ZH-VB60S 振動測試台時將無法鎖上左右夾具壓條或裝不進 20×20×30 cm 保護盒！`,
-      suggestion: '立即縮減正面寬度至 ≤ 12.5 cm（保留屋簷後總寬 ≤ 14 cm）、深度 ≤ 18 cm 並確保總高 ≤ 30 cm。',
+      zoneLabel: '裝箱限界與夾具淨空',
+      title: '⚠️ 尺寸違反裝箱（19.5×19.5×30 cm）或左右 3 cm 夾具淨空規範',
+      diagnosis: `${layout.compliance.issues.join('；')}。實體放上 ZH-VB60S 振動測試台時將無法鎖上左右夾具壓條或裝不進 19.5×19.5×30 cm 保護盒！`,
+      suggestion: '立即縮減正面寬度至 ≤ 12.0 cm（保留屋簷後總寬 ≤ 13.5 cm）、深度 ≤ 17.5 cm 並確保總高 ≤ 30 cm。',
       actionLabel: '一鍵縮放至合規空間',
       patch: (d) => {
         const safeW = Math.min(d.width, 12);
-        const safeD = Math.min(d.depth, d.reinforcements?.buttresses ? 15 : 18);
+        const safeD = Math.min(d.depth, d.reinforcements?.buttresses ? 14.5 : 17.5);
         const maxWallH = d.roofType === 'steep' ? 19 : 22;
         return {
           ...d,
@@ -195,13 +195,13 @@ export function analyzeSeismicStructure(design, layout) {
       zoneLabel: '高層塔身重心區',
       title: '牆身過高導致重心上移與低頻共振',
       diagnosis: `目前重心高度達 ${layout.metrics.centerOfGravityY} cm，受振時上部慣性力會對底層糖霜產生極大拉拔與剪力。`,
-      suggestion: '在 14×20×30 cm 合規空間內適度降低牆高並加寬底面至 12×15 cm，壓低建築重心。',
+      suggestion: '在 13.5×19.5×30 cm 合規空間內適度降低牆高並調整底面至 12×15 cm，壓低建築重心。',
       actionLabel: '優化合規低重心比例',
       patch: (d) => ({
         ...d,
         wallHeight: Math.min(d.wallHeight, 12),
-        width: Math.min(BOX_CONSTRAINTS.maxBuildWidth - 2, Math.max(d.width, 12)),
-        depth: Math.min(BOX_CONSTRAINTS.maxBuildDepth - 3.5, Math.max(d.depth, 15))
+        width: Math.min(12, Math.max(d.width, 12)),
+        depth: Math.min(16.5, Math.max(d.depth, 15))
       })
     });
   }
@@ -278,12 +278,12 @@ export function analyzeSeismicStructure(design, layout) {
       zoneLabel: '底部地基接觸面',
       title: '增設擴大基礎圈（加大與底板黏著面）',
       diagnosis: '底板被夾具鎖固在 ZH-VB60S 檯面時，薑餅屋與底板的接觸面是所有振動能量傳入的第一關！',
-      suggestion: '在 14×20 cm 淨空區內加築一圈「擴大基礎底座」，增加與底板的糖霜抓附力並壓低重心。',
+      suggestion: '在 13.5×19.5 cm 淨空區內加築一圈「擴大基礎底座」，增加與底板的糖霜抓附力並壓低重心。',
       actionLabel: '增設擴大基礎底座',
       patch: (d) => ({
         ...d,
-        width: Math.min(d.width, 12.5),
-        depth: Math.min(d.depth, 17.5),
+        width: Math.min(d.width, 12),
+        depth: Math.min(d.depth, 16.5),
         reinforcements: { ...d.reinforcements, basePlinth: true }
       })
     });

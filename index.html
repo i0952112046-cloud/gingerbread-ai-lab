@@ -39,10 +39,9 @@
       </div>
 
       <div class="header-controls">
-        <div class="group-input-wrap">
-          <label for="groupNameInput">組別</label>
-          <input id="groupNameInput" type="text" value="第 1 組" maxlength="16" placeholder="輸入組別名稱" />
-        </div>
+        <button id="headerStudentBadge" class="student-pill-summary" type="button" title="點此編輯學生與隊伍資料">
+          🍰 餐飲學程｜尚未填寫隊名
+        </button>
         <button id="openAiSettingsBtn" class="ai-status-btn" type="button" title="設定 Gemini AI 辨識模式">
           <span class="status-dot"></span>
           <span id="aiModeLabel">雙模智慧辨識</span>
@@ -82,6 +81,39 @@
   <main class="main-container">
     <!-- ==================== PART 1 ==================== -->
     <section id="part-1" class="part-section active">
+      <!-- 學生個人與跨域組別報到資訊卡 -->
+      <div id="studentInfoCard" class="card student-info-card">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="card-title">🧑‍🍳👷 學生與跨領域隊伍報到資訊</h2>
+            <p class="card-desc">請先選擇所屬學程並填寫隊名、姓名與學號，系統會自動帶入最終抗震認證報告</p>
+          </div>
+          <span class="pill-tag warm">步驟 0｜報到</span>
+        </div>
+
+        <div class="student-form-grid">
+          <div class="field-group">
+            <label>1. 所屬學程</label>
+            <div class="program-toggle" role="radiogroup" aria-label="所屬學程">
+              <button id="progCulinaryBtn" class="program-btn active culinary" data-program="餐飲學程" type="button">🍰 餐飲學程</button>
+              <button id="progConstructionBtn" class="program-btn construction" data-program="營建學程" type="button">🏗️ 營建學程</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="teamNameInput">2. 隊名</label>
+            <input id="teamNameInput" class="input-text" style="margin-top:0;" type="text" maxlength="20" placeholder="例如：糖霜建築特攻隊" />
+          </div>
+          <div class="field-group">
+            <label for="studentNameInput">3. 姓名</label>
+            <input id="studentNameInput" class="input-text" style="margin-top:0;" type="text" maxlength="16" placeholder="請輸入姓名" />
+          </div>
+          <div class="field-group">
+            <label for="studentIdInput">4. 學號</label>
+            <input id="studentIdInput" class="input-text" style="margin-top:0;" type="text" maxlength="16" placeholder="例如：1130101" />
+          </div>
+        </div>
+      </div>
+
       <div class="grid-2col">
         <!-- Left: Upload / Camera / Samples -->
         <div>
@@ -162,15 +194,15 @@
               </div>
             </div>
 
-            <!-- 20×20×30 外盒與左右 3cm 夾具淨空檢核卡 -->
+            <!-- 19.5×19.5×30 裝箱限界與左右 3cm 夾具淨空檢核卡 -->
             <div id="complianceBoxPart1" class="compliance-box">
               <div class="compliance-head">
-                <strong id="complianceTitlePart1">✓ 符合 20×20×30 cm 外盒與左右 3 cm 夾具淨空規範</strong>
+                <strong id="complianceTitlePart1">✓ 符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空規範</strong>
                 <button id="autoFitComplianceBtn" class="btn btn-danger btn-sm" type="button" style="display: none;">
                   📐 一鍵合規縮放
                 </button>
               </div>
-              <div id="complianceDescPart1">底板 20×20 cm，左右各內縮 3 cm 為機械夾具固定區（禁建／禁裝飾），實際含屋簷淨寬須 ≤ 14.0 cm、深 ≤ 20.0 cm、高 ≤ 30.0 cm。</div>
+              <div id="complianceDescPart1">底板裝箱限界 19.5×19.5 cm，左右各內縮 3 cm 為機械夾具固定區（禁建／禁裝飾），實際含屋簷淨寬須 ≤ 13.5 cm、深 ≤ 19.5 cm、高 ≤ 30.0 cm。</div>
               <div id="complianceDimsPart1" class="compliance-specs"></div>
             </div>
 
@@ -200,9 +232,9 @@
                 <div class="bom-sub">已扣門窗開孔</div>
               </div>
               <div class="bom-item">
-                <div class="bom-label">屋頂結構</div>
-                <div id="bomRoof" class="bom-val">不計磚</div>
-                <div id="bomRoofSub" class="bom-sub">學生自行製作</div>
+                <div class="bom-label">山形牆面(山牆)</div>
+                <div id="bomRoof" class="bom-val">--</div>
+                <div id="bomRoofSub" class="bom-sub">屋頂大平面不計磚</div>
               </div>
               <div class="bom-item">
                 <div class="bom-label">地基／補強</div>
@@ -223,11 +255,11 @@
               </summary>
               <div class="param-grid">
                 <div class="field-group">
-                  <label>正面寬度 (W｜建議 ≤ 12.5 cm) <span id="valWidth" class="val-badge">12 cm</span></label>
+                  <label>正面寬度 (W｜建議 ≤ 12.0 cm) <span id="valWidth" class="val-badge">12 cm</span></label>
                   <input id="inputWidth" type="range" min="6" max="18" step="1.5" value="12" />
                 </div>
                 <div class="field-group">
-                  <label>建築深度 (D｜上限 20 cm) <span id="valDepth" class="val-badge">15 cm</span></label>
+                  <label>建築深度 (D｜上限 19.5 cm) <span id="valDepth" class="val-badge">15 cm</span></label>
                   <input id="inputDepth" type="range" min="9" max="19.5" step="1.5" value="15" />
                 </div>
                 <div class="field-group">
@@ -301,7 +333,7 @@
                 <div class="viewport-toolbar">
                   <div class="viewport-toolbar-group">
                     <button id="toggleHeatmapBtn" class="vp-chip active" type="button">🔥 應力熱圖</button>
-                    <button id="toggleBoxFrameBtn" class="vp-chip active" type="button">📦 20×20×30盒框</button>
+                    <button id="toggleBoxFrameBtn" class="vp-chip active" type="button">📦 19.5×19.5×30盒框</button>
                     <button id="toggleCutawayBtn" class="vp-chip" type="button">🔪 剖面透視</button>
                     <button id="toggleMarkersBtn" class="vp-chip active" type="button">📍 弱點標記</button>
                     <button id="toggleBlueprintBtn" class="vp-chip" type="button">📐 藍圖線框</button>
@@ -381,7 +413,7 @@
             <div class="card-header" style="margin-bottom: 10px;">
               <div>
                 <h2 class="card-title">⚙️ ZH-VB60S 機械振動測試台 ＆ 地震模擬舞台</h2>
-                <p class="card-desc">20×20 cm 底板左右內縮 3 cm 夾具壓條鎖固・支援 15–60 Hz 垂直定頻／掃頻與地震測試</p>
+                <p class="card-desc">19.5×19.5 cm 裝箱底板左右內縮 3 cm 夾具壓條鎖固・支援 15–60 Hz 垂直定頻／掃頻與地震測試</p>
               </div>
               <span id="shakeStatusPill" class="pill-tag safe">待命中</span>
             </div>
@@ -489,9 +521,32 @@
             </div>
 
             <div style="margin-top: 16px; padding-top: 14px; border-top: 1.5px dashed var(--border-warm);">
-              <h3 style="font-size: 0.92rem; font-weight: 800; margin-bottom: 8px;">🏆 課程成果學習單與認證圖卡</h3>
-              <p style="font-size: 0.8rem; color: var(--cocoa-muted); margin-bottom: 10px;">
-                自動整合組別名稱、手繪稿、3D 模型截圖、3×1.5×1 cm 磚塊清單、改良前後分數與最高耐震級數！
+              <h3 style="font-size: 0.94rem; font-weight: 800; margin-bottom: 8px;">🏆 即時團隊合照 ＆ 生成抗震認證報告</h3>
+
+              <!-- 即時組別合照區塊 -->
+              <div class="selfie-box">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <strong style="font-size:0.86rem; color:var(--ginger-dark);">📸 拍攝組別即時合照（將印於認證報告上）</strong>
+                  <span id="selfieStatusTag" class="pill-tag">尚未合照</span>
+                </div>
+                <p style="font-size:0.76rem; color:var(--cocoa-muted); margin-top:3px;">
+                  集合組員與你們的薑餅屋／設計稿一起合照！支援即時自拍鏡頭、手機相機或相簿選圖。
+                </p>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                  <button id="openLiveCameraBtn" class="btn btn-blueprint btn-sm" type="button">🤳 開啟即時自拍鏡頭</button>
+                  <label class="btn btn-secondary btn-sm" for="selfieCaptureInput">📷 手機相機拍合照</label>
+                  <input id="selfieCaptureInput" type="file" accept="image/*" capture="user" hidden />
+                  <label class="btn btn-secondary btn-sm" for="selfieGalleryInput">🖼️ 相簿選合照</label>
+                  <input id="selfieGalleryInput" type="file" accept="image/*" hidden />
+                </div>
+
+                <div id="selfiePreviewWrap" class="selfie-preview-wrap">
+                  <img id="selfiePreviewImg" class="selfie-preview-img" alt="組別即時合照預覽" />
+                </div>
+              </div>
+
+              <p style="font-size: 0.78rem; color: var(--cocoa-muted); margin-bottom: 10px;">
+                自動整合學程、隊名、姓名學號、即時合照、手繪稿、3D 模型截圖、磚塊清單與 ZH-VB60S 實測結果！
               </p>
               <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                 <button id="generateReportBtn" class="btn btn-primary" type="button" style="flex: 1;">
@@ -553,6 +608,28 @@
         <button id="saveAiSettingsBtn" class="btn btn-blueprint" type="button" style="flex: 1;">儲存設定</button>
         <button id="clearAiKeyBtn" class="btn btn-secondary" type="button">清除 Key（切回內建）</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Live Group Selfie Camera Modal -->
+  <div id="cameraModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cameraModalTitle">
+    <div class="modal-box" style="max-width: 560px;">
+      <div class="modal-header">
+        <h3 id="cameraModalTitle" style="font-size: 1.05rem; font-weight: 800;">🤳 即時組別合照鏡頭</h3>
+        <button id="closeCameraModalBtn" class="modal-close" type="button" aria-label="關閉">×</button>
+      </div>
+      <div class="camera-stage">
+        <video id="liveCameraVideo" class="mirrored" autoplay playsinline muted></video>
+        <div id="countdownOverlay" class="countdown-overlay">3</div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button id="shutterNowBtn" class="btn btn-primary" type="button" style="flex:1;">📸 立即拍照</button>
+        <button id="shutterTimerBtn" class="btn btn-blueprint" type="button">⏱️ 倒數 3 秒拍</button>
+        <button id="flipCameraBtn" class="btn btn-secondary" type="button">🔄 切換前後鏡</button>
+      </div>
+      <p style="font-size:0.75rem; color:var(--cocoa-muted); margin-top:8px;">
+        提示：若瀏覽器未授權鏡頭，可關閉視窗改點「📷 手機相機拍合照」直接呼叫手機原生相機！
+      </p>
     </div>
   </div>
 

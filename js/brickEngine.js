@@ -19,7 +19,7 @@ export function recommendOrientation(design) {
   }
   return {
     recommended: 'edge',
-    reason: `系統推薦「薄牆立砌 (厚 1.0 cm)」：目前為低矮精巧結構（牆高 ${design.wallHeight} cm），在左右 3 cm 夾具限制的 14 cm 淨寬內可省約 30% 磚數並保留較大室內空間！`
+    reason: `系統推薦「薄牆立砌 (厚 1.0 cm)」：目前為低矮精巧結構（牆高 ${design.wallHeight} cm），在 19.5 cm 限界扣左右 3 cm 夾具的 13.5 cm 淨寬內可省約 30% 磚數並保留較大室內空間！`
   };
 }
 
@@ -225,10 +225,41 @@ export function generateBrickLayout(design) {
     }
   }
 
-  // --- 2. 屋頂與山牆區：由學生自行手工製作（不計入 3×1.5×1 cm 磚塊數量！）---
+  // --- 2. 前後山形面積（山牆三角形）：計入 3×1.5×1 cm 磚塊數量！---
+  // （屋頂大平面由學生自行製作，不計入磚塊數）
   const roofYBase = baseOffsetY + actualWallH;
-  const overhangX = 0.6;
-  const overhangZ = 0.7;
+  const overhangX = 0.55;
+  const overhangZ = 0.65;
+  let gableCoursesCount = 0;
+
+  if (design.roofType === 'gable' || design.roofType === 'steep') {
+    gableCoursesCount = Math.max(2, Math.floor(roofH / H_b));
+    for (let gc = 0; gc < gableCoursesCount; gc++) {
+      const frac = 1 - (gc + 0.5) / gableCoursesCount;
+      const spanW = Math.max(1.6, (W - 0.5) * frac);
+      const count = Math.max(1, Math.round(spanW / L_b));
+      const bW = spanW / count;
+      const yCenter = roofYBase + gc * H_b + H_b / 2;
+
+      for (let i = 0; i < count; i++) {
+        const x = -spanW / 2 + bW * (i + 0.5);
+        pushBrick({
+          x, y: yCenter, z: D / 2 - T_b / 2,
+          sx: bW - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
+          rx: 0, ry: 0, rz: 0,
+          part: 'gable', side: 'front', course: courses + gc,
+          zone: 'roof_junction'
+        });
+        pushBrick({
+          x, y: yCenter, z: -D / 2 + T_b / 2,
+          sx: bW - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
+          rx: 0, ry: 0, rz: 0,
+          part: 'gable', side: 'back', course: courses + gc,
+          zone: 'roof_junction'
+        });
+      }
+    }
+  }
 
   // --- 3. 結構補強構件（特別設計：扶壁柱朝前後 Z 軸延伸，完全避開左右 3 cm 夾具固定區！）---
   if (design.reinforcements?.buttresses) {
@@ -316,7 +347,7 @@ export function generateBrickLayout(design) {
   const actualSpanZ = Math.round(maxAbsZ * 2 * 10) / 10;
   const actualTotalH = Math.round(maxTopY * 10) / 10;
 
-  // --- 6. 課程空間合規檢核（20×20×30 cm 外盒 + 左右各 3 cm 夾具淨空）---
+  // --- 6. 課程空間合規檢核（19.5×19.5×30 cm 裝箱限界 + 左右各 3 cm 夾具淨空）---
   const clampViolationX = actualSpanX > BOX_CONSTRAINTS.maxBuildWidth + 0.05;
   const depthViolationZ = actualSpanZ > BOX_CONSTRAINTS.maxBuildDepth + 0.05;
   const heightViolationY = actualTotalH > BOX_CONSTRAINTS.maxHeight + 0.05;
@@ -324,29 +355,31 @@ export function generateBrickLayout(design) {
 
   if (clampViolationX) {
     const intrudeEachSide = Math.round(((actualSpanX - BOX_CONSTRAINTS.maxBuildWidth) / 2) * 10) / 10;
-    complianceIssues.push(`寬度超出夾具淨空區（含屋簷實際寬 ${actualSpanX} cm > 上限 14.0 cm，已侵犯左右 3 cm 夾具區各約 ${intrudeEachSide} cm）`);
+    complianceIssues.push(`寬度超出夾具淨空區（含屋簷實際寬 ${actualSpanX} cm > 上限 ${BOX_CONSTRAINTS.maxBuildWidth} cm，已侵犯左右 3 cm 夾具區各約 ${intrudeEachSide} cm）`);
   }
   if (depthViolationZ) {
-    complianceIssues.push(`深度超出 20 cm 盒子（含屋簷／扶壁實際深 ${actualSpanZ} cm > 上限 20.0 cm）`);
+    complianceIssues.push(`深度超出 ${BOX_CONSTRAINTS.maxBuildDepth} cm 裝箱限界（含屋簷／扶壁實際深 ${actualSpanZ} cm > 上限 ${BOX_CONSTRAINTS.maxBuildDepth} cm）`);
   }
   if (heightViolationY) {
-    complianceIssues.push(`總高度超出 30 cm 盒子上限（實際總高 ${actualTotalH} cm > 上限 30.0 cm）`);
+    complianceIssues.push(`總高度超出 ${BOX_CONSTRAINTS.maxHeight} cm 盒子上限（實際總高 ${actualTotalH} cm > 上限 ${BOX_CONSTRAINTS.maxHeight} cm）`);
   }
 
   const netBricks = bricks.length;
   const totalWithBuffer = Math.ceil(netBricks * (1 + BRICK_SPEC.bufferRatio));
-  const icingGrams = Math.round(netBricks * BRICK_SPEC.icingGramsPerBrick + 26); // 含屋頂黏合糖霜
+  const icingGrams = Math.round(netBricks * BRICK_SPEC.icingGramsPerBrick + 24);
   const totalWeightGrams = Math.round(totalMass + icingGrams);
 
   return {
     bricks,
     counts: {
       walls: counts.walls,
-      gableAndRoof: 0, // 屋頂由學生自行製作，不計入磚數
+      gable: counts.gable,
+      gableAndRoof: counts.gable, // 僅計山形面積山牆磚塊，屋頂大平面不計磚
       reinforcement: counts.reinforcement,
       netTotal: netBricks,
       withBuffer: totalWithBuffer,
-      courses
+      courses,
+      gableCourses: gableCoursesCount
     },
     metrics: {
       actualWallH,
