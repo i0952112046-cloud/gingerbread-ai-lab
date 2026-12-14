@@ -1,0 +1,10 @@
+# Netlify linking metadata (must not be committed)
+.netlify/
+
+# Windows & Google Drive metadata
+desktop.ini
+Thumbs.db
+.DS_Store
+
+# Local helper launchers (keep repo clean for web deploy)
+*.log

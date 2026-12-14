@@ -1,0 +1,1060 @@
+// ==========================================================================
+// 三分力學七分甜 — Three.js 3D 逐磚建築模型、20×20×30盒框、左右3cm夾具與 ZH-VB60S 振動物理引擎
+// ==========================================================================
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { BOX_CONSTRAINTS, VIBRATION_MACHINE } from './constants.js';
+import { computeMachineAccelG } from './seismicEngine.js';
+
+export class Gingerbread3DEngine {
+  constructor(containerEl) {
+    this.container = containerEl;
+    this.options = {
+      heatmap: true,
+      cutaway: false,
+      markers: true,
+      blueprint: false,
+      boxFrame: true
+    };
+
+    this.design = null;
+    this.layout = null;
+    this.analysis = null;
+
+    // 物理與振動模擬狀態（支援 ZH-VB60S 垂直機械定頻/掃頻 ＋ 台灣地震水平模擬）
+    this.sim = {
+      running: false,
+      collapsed: false,
+      testKind: 'machine', // 'machine' | 'earthquake'
+      elapsed: 0,
+      duration: 6.0,
+      // 地震模式欄位
+      intensity: null,
+      rampMode: false,
+      rampList: [],
+      rampIndex: 0,
+      rampStepElapsed: 0,
+      highestPassed: null,
+      // ZH-VB60S 機台模式欄位
+      machineMode: 'fixed', // 'fixed' | 'sweep'
+      freqHz: 25,
+      ampMmPP: 2.0,
+      currentFreqHz: 25,
+      currentAccelG: 0,
+      peakAccelG: 0,
+      maxPassedFreqHz: 0,
+      inResonance: false,
+      // 共用輸出
+      integrity: 100,
+      peakDriftMm: 0,
+      currentPga: 0,
+      onTick: null,
+      onComplete: null
+    };
+
+    this.brickBodies = [];
+
+    this._initScene();
+    this._initVibrationTable();
+    this._initBoxEnvelope();
+    this._setupResizeObserver();
+    this._startLoop();
+  }
+
+  _initScene() {
+    const w = this.container.clientWidth || 640;
+    const h = this.container.clientHeight || 420;
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x162636, 0.0072);
+
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.5, 260);
+    this.camera.position.set(28, 25, 34);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true
+    });
+    this.renderer.setSize(w, h);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+
+    this.container.appendChild(this.renderer.domElement);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    this.controls.minDistance = 16;
+    this.controls.maxDistance = 90;
+    this.controls.target.set(0, 10, 0);
+
+    const ambient = new THREE.AmbientLight(0xfff1e0, 0.74);
+    this.scene.add(ambient);
+
+    const keyLight = new THREE.DirectionalLight(0xfff5e4, 1.35);
+    keyLight.position.set(24, 42, 28);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 5;
+    keyLight.shadow.camera.far = 120;
+    const d = 32;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    this.scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7cc4fa, 0.55);
+    rimLight.position.set(-28, 22, -22);
+    this.scene.add(rimLight);
+
+    // 可振動台面群組
+    this.shakeGroup = new THREE.Group();
+    this.scene.add(this.shakeGroup);
+
+    // 房屋本體群組
+    this.houseGroup = new THREE.Group();
+    this.shakeGroup.add(this.houseGroup);
+
+    // 弱點標記群組
+    this.markerGroup = new THREE.Group();
+    this.houseGroup.add(this.markerGroup);
+
+    this.dummy = new THREE.Object3D();
+    this.tmpColor = new THREE.Color();
+    this.clock = new THREE.Clock();
+  }
+
+  /**
+   * 建立 ZH-VB60S 經濟型機械振動測試系統底座 + 20×20 cm 底板 + 左右 3 cm 警戒區與金屬夾具壓條
+   */
+  _initVibrationTable() {
+    // 實驗室地板網格
+    const floorGrid = new THREE.GridHelper(96, 32, 0x3b638c, 0x22384f);
+    floorGrid.position.y = -5.6;
+    this.scene.add(floorGrid);
+
+    // 1. ZH-VB60S 靜止機體底座與四支氣囊減振避震柱
+    const chassisMat = new THREE.MeshStandardMaterial({ color: 0x26384a, roughness: 0.52, metalness: 0.45 });
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(34, 3.2, 30), chassisMat);
+    chassis.position.y = -4.0;
+    this.scene.add(chassis);
+
+    const springMat = new THREE.MeshStandardMaterial({ color: 0xd48c50, roughness: 0.4, metalness: 0.5 });
+    for (const [sx, sz] of [[-12, -10], [12, -10], [-12, 10], [12, 10]]) {
+      const mount = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.5, 1.4, 14), springMat);
+      mount.position.set(sx, -1.8, sz);
+      this.scene.add(mount);
+    }
+
+    // 2. ZH-VB60S 振動工作檯面（跟隨 shakeGroup 上下／水平振動）
+    const tableMat = new THREE.MeshStandardMaterial({ color: 0x43576b, roughness: 0.42, metalness: 0.55 });
+    const tablePlate = new THREE.Mesh(new THREE.BoxGeometry(30, 1.2, 26), tableMat);
+    tablePlate.position.y = -1.1;
+    tablePlate.receiveShadow = true;
+    this.shakeGroup.add(tablePlate);
+
+    // 3. 20 × 20 cm 薑餅屋專用底板（含中央 14×20 cm 安全建築區 ＋ 左右各 3 cm 紅白斜紋夾具禁建區！）
+    const boardW = BOX_CONSTRAINTS.boardWidth; // 20 cm
+    const boardD = BOX_CONSTRAINTS.boardDepth; // 20 cm
+
+    const boardCanvas = document.createElement('canvas');
+    boardCanvas.width = 1024;
+    boardCanvas.height = 1024;
+    const ctx = boardCanvas.getContext('2d');
+
+    // 中央 14×20 cm 建築藍圖安全區
+    ctx.fillStyle = '#1F3B57';
+    ctx.fillRect(0, 0, 1024, 1024);
+
+    // 1 cm 網格線 (1024 / 20 = 51.2 px per cm)
+    const pxPerCm = 1024 / boardW;
+    ctx.strokeStyle = 'rgba(135, 198, 245, 0.25)';
+    ctx.lineWidth = 2;
+    for (let cm = 0; cm <= 20; cm++) {
+      const p = cm * pxPerCm;
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, 1024); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(1024, p); ctx.stroke();
+    }
+
+    // 左右各 3 cm 夾具禁建區（紅白警戒斜條紋）
+    const clampPx = BOX_CONSTRAINTS.clampMarginX * pxPerCm; // 3 * 51.2 = 153.6 px
+    const drawHazardZone = (startX) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(startX, 0, clampPx, 1024);
+      ctx.clip();
+      ctx.fillStyle = '#4E1A1D';
+      ctx.fillRect(startX, 0, clampPx, 1024);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.58)';
+      ctx.lineWidth = 22;
+      for (let y = -200; y < 1300; y += 52) {
+        ctx.beginPath();
+        ctx.moveTo(startX - 20, y);
+        ctx.lineTo(startX + clampPx + 20, y + 110);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 邊界亮紅虛線
+      const edgeX = startX === 0 ? clampPx : startX;
+      ctx.strokeStyle = '#FF5252';
+      ctx.lineWidth = 6;
+      ctx.setLineDash([16, 10]);
+      ctx.beginPath(); ctx.moveTo(edgeX, 0); ctx.lineTo(edgeX, 1024); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 禁建文字標示
+      ctx.save();
+      ctx.translate(startX + clampPx / 2, 512);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = '#FFE4E6';
+      ctx.font = '900 34px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('內縮 3 cm 夾具固定區（禁建／禁裝飾）', 0, 12);
+      ctx.restore();
+    };
+
+    drawHazardZone(0);
+    drawHazardZone(1024 - clampPx);
+
+    // 中央區標註尺寸
+    ctx.fillStyle = '#FFD58A';
+    ctx.font = 'bold 28px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('可建區 14 × 20 cm  (ZH-VB60S 鎖固底板 20×20)', 512, 46);
+    ctx.fillText('◀ 3cm ▶       14 cm 建築淨寬       ◀ 3cm ▶', 512, 996);
+
+    const boardTex = new THREE.CanvasTexture(boardCanvas);
+    boardTex.anisotropy = 4;
+
+    const boardSideMat = new THREE.MeshStandardMaterial({ color: 0xc9a374, roughness: 0.78 });
+    const boardTopMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.75 });
+    const boardMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(boardW, 0.5, boardD),
+      [boardSideMat, boardSideMat, boardTopMat, boardSideMat, boardSideMat, boardSideMat]
+    );
+    boardMesh.position.y = -0.25;
+    boardMesh.receiveShadow = true;
+    this.shakeGroup.add(boardMesh);
+
+    // 4. 左右兩條實體銀色機械夾具壓條（壓在左右 3 cm 區外側，鎖在 ZH-VB60S 台面上！）
+    this.clampMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.3,
+      metalness: 0.72
+    });
+    const boltMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.85 });
+
+    this.clampBars = [];
+    for (const dir of [-1, 1]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.75, boardD + 1.8), this.clampMat);
+      bar.position.set(dir * (boardW / 2 - 1.35), 0.38, 0);
+      bar.castShadow = true;
+      this.shakeGroup.add(bar);
+      this.clampBars.push(bar);
+
+      // 壓條前後兩顆固定螺絲柱
+      for (const bz of [-8.8, 0, 8.8]) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.3, 10), boltMat);
+        bolt.position.set(dir * (boardW / 2 - 1.35), 0.7, bz);
+        this.shakeGroup.add(bolt);
+      }
+    }
+  }
+
+  /**
+   * 建立 20 × 20 × 30 cm 實體裝箱限界線框（超界會變紅提醒！）
+   */
+  _initBoxEnvelope() {
+    this.boxEnvelopeGroup = new THREE.Group();
+    const { boardWidth: W, boardDepth: D, maxHeight: H } = BOX_CONSTRAINTS;
+
+    const edgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(W, H, D));
+    this.boxWireMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.65
+    });
+    const boxWire = new THREE.LineSegments(edgesGeo, this.boxWireMat);
+    boxWire.position.set(0, H / 2, 0);
+    this.boxEnvelopeGroup.add(boxWire);
+
+    // 30 cm 頂部高度天花板半透明提示面
+    this.boxCapMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.06,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const topCap = new THREE.Mesh(new THREE.PlaneGeometry(W, D), this.boxCapMat);
+    topCap.rotation.x = -Math.PI / 2;
+    topCap.position.set(0, H, 0);
+    this.boxEnvelopeGroup.add(topCap);
+
+    // 內部 14 × 20 × 30 cm 左右淨空參考垂直虛面（讓學生一眼看出 14 cm 牆寬邊界）
+    const safeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(BOX_CONSTRAINTS.maxBuildWidth, H, D));
+    this.safeWireMat = new THREE.LineBasicMaterial({
+      color: 0x4ade80,
+      transparent: true,
+      opacity: 0.35
+    });
+    const safeWire = new THREE.LineSegments(safeGeo, this.safeWireMat);
+    safeWire.position.set(0, H / 2, 0);
+    this.boxEnvelopeGroup.add(safeWire);
+
+    this.shakeGroup.add(this.boxEnvelopeGroup);
+  }
+
+  _setupResizeObserver() {
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.container);
+  }
+
+  resize() {
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  resetCamera() {
+    const h = this.layout ? Math.max(18, this.layout.metrics.totalHeight) : 18;
+    const dist = Math.max(34, h * 1.45 + 14);
+    this.camera.position.set(dist * 0.72, dist * 0.62, dist * 0.88);
+    this.controls.target.set(0, Math.min(15, h * 0.52), 0);
+    this.controls.update();
+  }
+
+  setOption(key, value) {
+    this.options[key] = value;
+    this._refreshVisualStyle();
+  }
+
+  updateModel(design, layout, analysis) {
+    this.design = design;
+    this.layout = layout;
+    this.analysis = analysis;
+
+    this.stopSimulation(true);
+    this._clearHouseMeshes();
+
+    const bricks = layout.bricks;
+    const count = bricks.length;
+
+    const brickGeo = new THREE.BoxGeometry(1, 1, 1);
+    const brickMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.74,
+      metalness: 0.04,
+      wireframe: this.options.blueprint
+    });
+
+    this.brickMesh = new THREE.InstancedMesh(brickGeo, brickMat, Math.max(1, count));
+    this.brickMesh.castShadow = true;
+    this.brickMesh.receiveShadow = true;
+    this.houseGroup.add(this.brickMesh);
+
+    this.brickBodies = bricks.map((b, idx) => {
+      const seed = ((idx * 9301 + 49297) % 233280) / 233280;
+      const baseHex = this._getNaturalBrickColor(b, seed);
+      return {
+        ...b,
+        baseHex,
+        px: b.x, py: b.y, pz: b.z,
+        vx: 0, vy: 0, vz: 0,
+        arx: b.rx, ary: b.ry, arz: b.rz,
+        vrx: 0, vry: 0, vrz: 0,
+        detached: false
+      };
+    });
+
+    this.slabGroup = new THREE.Group();
+    if (!layout.metrics.isBrickRoof) {
+      this._buildRoofSlab(design, layout);
+    }
+    this.houseGroup.add(this.slabGroup);
+
+    this.icingGroup = new THREE.Group();
+    this._buildIcingTrim(design, layout);
+    this.houseGroup.add(this.icingGroup);
+
+    this._buildWeakMarkers(design, layout, analysis);
+
+    // 依合規檢核動態更新外盒與夾具警戒色
+    const isOk = layout.compliance?.ok ?? true;
+    const clampViol = layout.compliance?.clampViolationX ?? false;
+    this.boxWireMat.color.setHex(isOk ? 0x38bdf8 : 0xff3b3b);
+    this.boxCapMat.color.setHex(isOk ? 0x38bdf8 : 0xff3b3b);
+    this.boxCapMat.opacity = isOk ? 0.05 : 0.14;
+    this.safeWireMat.color.setHex(clampViol ? 0xff3b3b : 0x4ade80);
+    this.safeWireMat.opacity = clampViol ? 0.85 : 0.32;
+    this.clampMat.color.setHex(clampViol ? 0xef4444 : 0xcbd5e1);
+
+    this._applyBrickTransforms();
+    this._refreshVisualStyle();
+  }
+
+  _getNaturalBrickColor(b, seed) {
+    if (b.part === 'buttress' || b.part === 'plinth') {
+      return new THREE.Color().setHSL(0.085, 0.56, 0.52 + (seed - 0.5) * 0.06);
+    }
+    if (b.part === 'shearwall') {
+      return new THREE.Color().setHSL(0.57, 0.42, 0.48 + (seed - 0.5) * 0.05);
+    }
+    if (b.part === 'roof') {
+      return new THREE.Color().setHSL(0.068, 0.58, 0.38 + (seed - 0.5) * 0.06);
+    }
+    return new THREE.Color().setHSL(0.075, 0.58, 0.44 + (seed - 0.5) * 0.08);
+  }
+
+  _getHeatmapColor(b) {
+    // 若該磚塊超出左右 3cm 夾具區或 30cm 高度，強制顯示違規亮紅！
+    if (Math.abs(b.x) + b.sx * 0.5 > BOX_CONSTRAINTS.maxBuildWidth / 2 + 0.05 || b.y + b.sy * 0.5 > BOX_CONSTRAINTS.maxHeight + 0.05) {
+      return new THREE.Color(0xff1744);
+    }
+    const risk = this.analysis?.zoneRisk?.[b.zone] ?? 0.25;
+    if (risk >= 0.62) return new THREE.Color(0xe53935);
+    if (risk >= 0.36) return new THREE.Color(0xf59e0b);
+    return new THREE.Color(0x22a569);
+  }
+
+  _buildRoofSlab(design, layout) {
+    const W = Number(design.width);
+    const D = Number(design.depth);
+    const roofY = layout.metrics.baseOffsetY + layout.metrics.actualWallH;
+    const roofH = layout.metrics.roofH;
+    const ox = layout.metrics.overhangX ?? 0.6;
+    const oz = layout.metrics.overhangZ ?? 0.7;
+
+    const slabMat = new THREE.MeshStandardMaterial({ color: 0xc97b42, roughness: 0.72 });
+    const frostMat = new THREE.MeshStandardMaterial({ color: 0xfff8ee, roughness: 0.4 });
+
+    if (design.roofType === 'flat') {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.7, D + 0.6), slabMat);
+      m.position.set(0, roofY + 0.35, 0);
+      m.castShadow = true;
+      this.slabGroup.add(m);
+      const icing = new THREE.Mesh(new THREE.BoxGeometry(W + 0.7, 0.2, D + 0.7), frostMat);
+      icing.position.set(0, roofY + 0.76, 0);
+      this.slabGroup.add(icing);
+    } else if (design.roofType === 'gable' || design.roofType === 'steep') {
+      // 學生自製前後山牆三角薑餅片（不計入磚塊數！）
+      const gableShape = new THREE.Shape();
+      gableShape.moveTo(-W / 2, 0);
+      gableShape.lineTo(W / 2, 0);
+      gableShape.lineTo(0, roofH);
+      gableShape.closePath();
+      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.55, bevelEnabled: false });
+      const frontGable = new THREE.Mesh(gableGeo, slabMat);
+      frontGable.position.set(0, roofY, D / 2 - 0.65);
+      frontGable.castShadow = true;
+      this.slabGroup.add(frontGable);
+      const backGable = new THREE.Mesh(gableGeo, slabMat);
+      backGable.position.set(0, roofY, -D / 2 + 0.1);
+      backGable.castShadow = true;
+      this.slabGroup.add(backGable);
+
+      // 學生自製左右雙坡屋頂薑餅片＋糖霜雪層
+      const halfSpan = W / 2 + ox;
+      const slopeLen = Math.hypot(halfSpan, roofH) + 0.3;
+      const angle = Math.atan2(roofH, halfSpan);
+      for (const dir of [-1, 1]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.55, D + oz * 2), slabMat);
+        panel.position.set(dir * (halfSpan / 2), roofY + roofH / 2 + 0.25, 0);
+        panel.rotation.z = dir * (-angle);
+        panel.castShadow = true;
+        this.slabGroup.add(panel);
+
+        const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, D + oz * 2 + 0.1), frostMat);
+        frost.position.set(dir * (halfSpan / 2) + dir * 0.08, roofY + roofH / 2 + 0.56, 0);
+        frost.rotation.z = dir * (-angle);
+        this.slabGroup.add(frost);
+      }
+    } else if (design.roofType === 'pyramid') {
+      const radius = Math.hypot(W + 0.8, D + 0.8) / 2;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, roofH + 0.4, 4), slabMat);
+      cone.position.set(0, roofY + roofH / 2 + 0.2, 0);
+      cone.rotation.y = Math.PI / 4;
+      cone.scale.set(W / Math.max(W, D), 1, D / Math.max(W, D));
+      cone.castShadow = true;
+      this.slabGroup.add(cone);
+    }
+  }
+
+  _buildIcingTrim(design, layout) {
+    const W = Number(design.width);
+    const D = Number(design.depth);
+    const yBase = layout.metrics.baseOffsetY;
+    const wallH = layout.metrics.actualWallH;
+    const roofH = layout.metrics.roofH;
+    const icingMat = new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.35 });
+
+    for (const [cx, cz] of [[-W / 2, D / 2], [W / 2, D / 2], [-W / 2, -D / 2], [W / 2, -D / 2]]) {
+      const strip = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, wallH, 8), icingMat);
+      strip.position.set(cx, yBase + wallH / 2, cz);
+      this.icingGroup.add(strip);
+    }
+
+    if (design.roofType === 'gable' || design.roofType === 'steep') {
+      const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, D + 1.4, 10), icingMat);
+      ridge.rotation.x = Math.PI / 2;
+      ridge.position.set(0, yBase + wallH + roofH + 0.55, 0);
+      this.icingGroup.add(ridge);
+    }
+  }
+
+  _buildWeakMarkers(design, layout, analysis) {
+    while (this.markerGroup.children.length > 0) {
+      const child = this.markerGroup.children.pop();
+      child.geometry?.dispose();
+      child.material?.dispose();
+    }
+    this.markerMeshes = [];
+
+    const W = Number(design.width);
+    const D = Number(design.depth);
+    const yBase = layout.metrics.baseOffsetY;
+    const wallH = layout.metrics.actualWallH;
+    const roofH = layout.metrics.roofH;
+
+    const zonePositions = {
+      ground_openings: [0, yBase + wallH * 0.42, D / 2 + 0.7],
+      roof_junction:   [W / 2 + 0.4, yBase + wallH + 0.4, D / 2 * 0.4],
+      wall_joints:     [-W / 2 - 0.6, yBase + wallH * 0.55, 0],
+      base_corners:    [W / 2 + 0.6, yBase + 1.2, D / 2 + 0.6],
+      upper_tower:     [0, yBase + wallH + roofH * 0.6, D / 2 * 0.35]
+    };
+
+    const placedZones = new Set();
+    for (const wp of analysis.weakPoints) {
+      if (placedZones.has(wp.zone)) continue;
+      placedZones.add(wp.zone);
+      const pos = zonePositions[wp.zone] || [0, yBase + wallH, 0];
+      const color = wp.severity === 'high' ? 0xff3b3b : 0xffb020;
+
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.72, 16, 16),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      orb.position.set(...pos);
+
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.92, 1.32, 24),
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+      );
+      halo.position.set(...pos);
+
+      this.markerGroup.add(orb);
+      this.markerGroup.add(halo);
+      this.markerMeshes.push({ orb, halo });
+    }
+  }
+
+  _clearHouseMeshes() {
+    if (this.brickMesh) {
+      this.houseGroup.remove(this.brickMesh);
+      this.brickMesh.geometry.dispose();
+      this.brickMesh.material.dispose();
+      this.brickMesh = null;
+    }
+    if (this.slabGroup) {
+      this.houseGroup.remove(this.slabGroup);
+      this.slabGroup = null;
+    }
+    if (this.icingGroup) {
+      this.houseGroup.remove(this.icingGroup);
+      this.icingGroup = null;
+    }
+  }
+
+  _refreshVisualStyle() {
+    if (!this.brickMesh) return;
+    this.brickMesh.material.wireframe = this.options.blueprint;
+
+    for (let i = 0; i < this.brickBodies.length; i++) {
+      const b = this.brickBodies[i];
+      if (this.options.heatmap) {
+        this.tmpColor.copy(this._getHeatmapColor(b));
+      } else {
+        this.tmpColor.copy(b.baseHex);
+      }
+      this.brickMesh.setColorAt(i, this.tmpColor);
+    }
+    if (this.brickMesh.instanceColor) {
+      this.brickMesh.instanceColor.needsUpdate = true;
+    }
+
+    if (this.markerGroup) {
+      this.markerGroup.visible = this.options.markers && !this.sim.collapsed;
+    }
+    if (this.icingGroup) {
+      this.icingGroup.visible = !this.options.blueprint && !this.sim.collapsed;
+    }
+    if (this.boxEnvelopeGroup) {
+      this.boxEnvelopeGroup.visible = this.options.boxFrame;
+    }
+
+    this._applyBrickTransforms();
+  }
+
+  _applyBrickTransforms(swayX = 0, swayY = 0, swayZ = 0, twistAngle = 0) {
+    if (!this.brickMesh || !this.layout) return;
+    const totalH = Math.max(1, this.layout.metrics.totalHeight);
+
+    for (let i = 0; i < this.brickBodies.length; i++) {
+      const b = this.brickBodies[i];
+
+      if (this.options.cutaway && b.side === 'front' && !this.sim.collapsed) {
+        this.dummy.scale.set(0.0001, 0.0001, 0.0001);
+        this.dummy.position.set(0, -100, 0);
+        this.dummy.updateMatrix();
+        this.brickMesh.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
+
+      if (b.detached) {
+        this.dummy.position.set(b.px, b.py, b.pz);
+        this.dummy.rotation.set(b.arx, b.ary, b.arz);
+      } else {
+        const hFrac = Math.pow(Math.max(0, b.y) / totalH, 1.32);
+        const dx = swayX * hFrac;
+        const dy = swayY * hFrac;
+        const dz = swayZ * hFrac;
+
+        let x = b.x;
+        let z = b.z;
+        if (Math.abs(twistAngle) > 0.0001) {
+          const t = twistAngle * hFrac;
+          const cos = Math.cos(t);
+          const sin = Math.sin(t);
+          const rx = x * cos - z * sin;
+          const rz = x * sin + z * cos;
+          x = rx;
+          z = rz;
+        }
+
+        this.dummy.position.set(x + dx, b.y + dy, z + dz);
+        this.dummy.rotation.set(b.rx, b.ry + twistAngle * hFrac, b.rz);
+      }
+
+      this.dummy.scale.set(b.sx, b.sy, b.sz);
+      this.dummy.updateMatrix();
+      this.brickMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+
+    this.brickMesh.instanceMatrix.needsUpdate = true;
+
+    if (this.slabGroup && !this.sim.collapsed) {
+      this.slabGroup.position.set(swayX, swayY, swayZ);
+      this.slabGroup.rotation.y = twistAngle;
+    }
+    if (this.icingGroup && !this.sim.collapsed) {
+      this.icingGroup.position.set(swayX * 0.6, swayY * 0.6, swayZ * 0.6);
+      this.icingGroup.rotation.y = twistAngle * 0.6;
+    }
+  }
+
+  /**
+   * 啟動 ZH-VB60S 經濟型機械振動測試（垂直定頻 / 15→60 Hz 掃頻）
+   */
+  startMachineTest({ mode = 'fixed', freqHz = 25, ampMmPP = 2.0, onTick, onComplete }) {
+    this.stopSimulation(true);
+    this.sim.running = true;
+    this.sim.collapsed = false;
+    this.sim.testKind = 'machine';
+    this.sim.machineMode = mode;
+    this.sim.freqHz = freqHz;
+    this.sim.ampMmPP = ampMmPP;
+    this.sim.currentFreqHz = mode === 'sweep' ? VIBRATION_MACHINE.minFreqHz : freqHz;
+    this.sim.currentAccelG = 0;
+    this.sim.peakAccelG = 0;
+    this.sim.maxPassedFreqHz = 0;
+    this.sim.inResonance = false;
+    this.sim.elapsed = 0;
+    this.sim.duration = mode === 'sweep' ? 8.5 : 5.5;
+    this.sim.integrity = 100;
+    this.sim.peakDriftMm = 0;
+    this.sim.onTick = onTick;
+    this.sim.onComplete = onComplete;
+
+    if (this.markerGroup) this.markerGroup.visible = false;
+  }
+
+  /**
+   * 啟動台灣地震震度分級模擬（3級～7級水平地震波）
+   */
+  startEarthquake({ intensity, rampList = null, onTick, onComplete }) {
+    this.stopSimulation(true);
+    this.sim.running = true;
+    this.sim.collapsed = false;
+    this.sim.testKind = 'earthquake';
+    this.sim.elapsed = 0;
+    this.sim.integrity = 100;
+    this.sim.peakDriftMm = 0;
+    this.sim.highestPassed = null;
+    this.sim.rampMode = Array.isArray(rampList) && rampList.length > 0;
+    this.sim.rampList = rampList || [];
+    this.sim.rampIndex = 0;
+    this.sim.rampStepElapsed = 0;
+    this.sim.intensity = this.sim.rampMode ? rampList[0] : intensity;
+    this.sim.duration = this.sim.rampMode ? rampList.length * 2.3 : 5.4;
+    this.sim.onTick = onTick;
+    this.sim.onComplete = onComplete;
+
+    if (this.markerGroup) this.markerGroup.visible = false;
+  }
+
+  stopSimulation(resetPose = true) {
+    this.sim.running = false;
+    this.sim.currentPga = 0;
+    this.sim.currentAccelG = 0;
+    this.shakeGroup.position.set(0, 0, 0);
+
+    if (resetPose) {
+      this.sim.collapsed = false;
+      this.sim.integrity = 100;
+      for (const b of this.brickBodies) {
+        b.px = b.x; b.py = b.y; b.pz = b.z;
+        b.vx = 0; b.vy = 0; b.vz = 0;
+        b.arx = b.rx; b.ary = b.ry; b.arz = b.rz;
+        b.vrx = 0; b.vry = 0; b.vrz = 0;
+        b.detached = false;
+      }
+      if (this.slabGroup) {
+        this.slabGroup.visible = true;
+        this.slabGroup.position.set(0, 0, 0);
+        this.slabGroup.rotation.set(0, 0, 0);
+      }
+      if (this.icingGroup) {
+        this.icingGroup.visible = !this.options.blueprint;
+        this.icingGroup.position.set(0, 0, 0);
+        this.icingGroup.rotation.set(0, 0, 0);
+      }
+      if (this.markerGroup) {
+        this.markerGroup.visible = this.options.markers;
+      }
+      this._applyBrickTransforms(0, 0, 0, 0);
+    }
+  }
+
+  _triggerCollapse() {
+    if (this.sim.collapsed) return;
+    this.sim.collapsed = true;
+    const primaryZone = this.analysis?.primaryFailureZone || 'roof_junction';
+
+    if (this.icingGroup) this.icingGroup.visible = false;
+    if (this.slabGroup) {
+      this.slabGroup.position.set(1.8, -0.4, 1.5);
+      this.slabGroup.rotation.set(0.32, 0.2, -0.5);
+    }
+
+    const isVertical = this.sim.testKind === 'machine';
+    for (let i = 0; i < this.brickBodies.length; i++) {
+      const b = this.brickBodies[i];
+      if (b.course <= 0 && b.part === 'plinth') continue;
+
+      const isPrimary = b.zone === primaryZone;
+      const radialAngle = Math.atan2(b.z, b.x) + (Math.random() - 0.5) * 0.9;
+      const burstSpeed = (isPrimary ? 10.5 : 5.8) + Math.random() * 5.5;
+
+      b.detached = true;
+      b.vx = Math.cos(radialAngle) * burstSpeed + (Math.random() - 0.5) * 3.5;
+      b.vy = (isVertical ? 8.5 : 4.2) + (isPrimary ? 4.0 : 1.0) + Math.random() * 4.5;
+      b.vz = Math.sin(radialAngle) * burstSpeed + (Math.random() - 0.5) * 3.5;
+      b.vrx = (Math.random() - 0.5) * 6;
+      b.vry = (Math.random() - 0.5) * 6;
+      b.vrz = (Math.random() - 0.5) * 6;
+    }
+  }
+
+  _stepPhysics(dt) {
+    const clampedDt = Math.min(dt, 0.04);
+
+    if (this.markerMeshes && this.markerGroup?.visible) {
+      const t = performance.now() * 0.004;
+      for (const m of this.markerMeshes) {
+        const s = 0.9 + Math.sin(t) * 0.22;
+        m.halo.scale.set(s, s, s);
+        m.halo.lookAt(this.camera.position);
+      }
+    }
+
+    if (!this.sim.running && !this.sim.collapsed) return;
+
+    if (this.sim.collapsed) {
+      let moving = false;
+      for (const b of this.brickBodies) {
+        if (!b.detached) continue;
+        b.vy -= 62 * clampedDt;
+        b.px += b.vx * clampedDt;
+        b.py += b.vy * clampedDt;
+        b.pz += b.vz * clampedDt;
+        b.arx += b.vrx * clampedDt;
+        b.ary += b.vry * clampedDt;
+        b.arz += b.vrz * clampedDt;
+
+        const floorY = Math.max(0.45, b.sy * 0.5);
+        if (b.py < floorY) {
+          b.py = floorY;
+          b.vy = -b.vy * 0.24;
+          b.vx *= 0.72;
+          b.vz *= 0.72;
+          b.vrx *= 0.65;
+          b.vry *= 0.65;
+          b.vrz *= 0.65;
+          if (Math.abs(b.vy) < 0.6) b.vy = 0;
+        }
+        if (Math.abs(b.vx) > 0.15 || Math.abs(b.vy) > 0.15 || Math.abs(b.vz) > 0.15) {
+          moving = true;
+        }
+      }
+      this._applyBrickTransforms(0, 0, 0, 0);
+      if (!this.sim.running && !moving) return;
+    }
+
+    if (!this.sim.running) return;
+
+    this.sim.elapsed += clampedDt;
+
+    if (this.sim.testKind === 'machine') {
+      this._stepMachineVibration(clampedDt);
+    } else {
+      this._stepEarthquakeVibration(clampedDt);
+    }
+  }
+
+  _stepMachineVibration(dt) {
+    const score = this.analysis?.totalScore ?? 65;
+    const resonanceHz = this.analysis?.resonanceHz ?? 34;
+    const maxCapG = this.analysis?.maxMachineG ?? 7.5;
+
+    const progress = Math.min(1, this.sim.elapsed / this.sim.duration);
+    const freq = this.sim.machineMode === 'sweep'
+      ? VIBRATION_MACHINE.minFreqHz + (VIBRATION_MACHINE.maxFreqHz - VIBRATION_MACHINE.minFreqHz) * progress
+      : this.sim.freqHz;
+
+    this.sim.currentFreqHz = Math.round(freq * 10) / 10;
+
+    // 啟停平滑包絡
+    let env = 1;
+    if (progress < 0.08) env = progress / 0.08;
+    else if (this.sim.machineMode === 'fixed' && progress > 0.88) env = Math.max(0, (1 - progress) / 0.12);
+
+    const baseAccelG = computeMachineAccelG(freq, this.sim.ampMmPP) * env;
+    // 共振放大倍數（當頻率逼近建築自然共振頻率時，結構應力顯著放大！）
+    const freqDist = Math.abs(freq - resonanceHz);
+    const resonanceBoost = 1 + 0.72 * Math.exp(-(freqDist * freqDist) / 28);
+    const inResonance = freqDist <= 4.0 && env > 0.4;
+    this.sim.inResonance = inResonance;
+
+    const effectiveG = Math.min(14.0, baseAccelG * resonanceBoost);
+    this.sim.currentAccelG = Math.round(baseAccelG * 10) / 10;
+    this.sim.peakAccelG = Math.max(this.sim.peakAccelG, this.sim.currentAccelG);
+
+    // 視覺化垂直高頻振動（映射到人眼可清楚觀察的 6~18 Hz 視覺節奏）
+    const visualHz = 6 + ((freq - 15) / 45) * 12;
+    const waveY = Math.sin(this.sim.elapsed * visualHz * Math.PI * 2) * env;
+    const visualAmpY = (this.sim.ampMmPP / 2.5) * 0.58;
+
+    // ZH-VB60S 主要是垂直振動，帶有細微機械橫向耦合
+    this.shakeGroup.position.set(waveY * 0.08, waveY * visualAmpY, Math.cos(this.sim.elapsed * visualHz * 4.2) * 0.06 * env);
+
+    // 結構彈性響應（共振時頂部晃動與上下跳動加倍）
+    const stiffnessFactor = Math.max(0.35, (112 - score) / 56);
+    const swayY = -waveY * visualAmpY * 0.55 * resonanceBoost;
+    const swayX = Math.sin(this.sim.elapsed * visualHz * Math.PI) * 0.34 * resonanceBoost * stiffnessFactor * env;
+    const swayZ = Math.cos(this.sim.elapsed * visualHz * Math.PI * 0.85) * 0.28 * resonanceBoost * stiffnessFactor * env;
+    const twist = (this.design?.symmetry === 'asymmetric' ? 0.12 : 0.015) * waveY * resonanceBoost;
+
+    const driftMm = Math.round(Math.hypot(swayX, swayY, swayZ) * 10 * 10) / 10;
+    this.sim.peakDriftMm = Math.max(this.sim.peakDriftMm, driftMm);
+
+    const demandRatio = effectiveG / Math.max(1.2, maxCapG);
+
+    if (!this.sim.collapsed) {
+      if (demandRatio < 1.0) {
+        this.sim.maxPassedFreqHz = Math.max(this.sim.maxPassedFreqHz, this.sim.currentFreqHz);
+      }
+      const targetIntegrity = demandRatio >= 1.0
+        ? Math.max(0, 100 - demandRatio * 108)
+        : (demandRatio >= 0.78 ? Math.round(100 - (demandRatio - 0.68) * 140) : Math.round(100 - demandRatio * 16));
+
+      const dropRate = demandRatio >= 1.0 ? 52 : 20;
+      if (this.sim.integrity > targetIntegrity && env > 0.4) {
+        this.sim.integrity = Math.max(targetIntegrity, this.sim.integrity - dropRate * dt);
+      }
+
+      if (this.sim.integrity <= 18 && demandRatio >= 1.0) {
+        this.sim.integrity = 0;
+        this._triggerCollapse();
+        this.sim.duration = this.sim.elapsed + 1.5;
+      }
+
+      this._applyBrickTransforms(swayX, swayY, swayZ, twist);
+    }
+
+    if (this.sim.onTick) {
+      this.sim.onTick({
+        testKind: 'machine',
+        freqHz: this.sim.currentFreqHz,
+        accelG: this.sim.currentAccelG,
+        wave: waveY * (inResonance ? 1.0 : 0.75),
+        driftMm,
+        integrity: Math.round(this.sim.integrity),
+        inResonance,
+        collapsed: this.sim.collapsed
+      });
+    }
+
+    if (this.sim.elapsed >= this.sim.duration) {
+      this._finishSimulation();
+    }
+  }
+
+  _stepEarthquakeVibration(dt) {
+    const score = this.analysis?.totalScore ?? 65;
+
+    if (this.sim.rampMode) {
+      this.sim.rampStepElapsed += dt;
+      if (this.sim.rampStepElapsed >= 2.25) {
+        if (!this.sim.collapsed) {
+          this.sim.highestPassed = this.sim.intensity;
+        }
+        this.sim.rampIndex++;
+        this.sim.rampStepElapsed = 0;
+        if (this.sim.rampIndex >= this.sim.rampList.length) {
+          this._finishSimulation();
+          return;
+        }
+        this.sim.intensity = this.sim.rampList[this.sim.rampIndex];
+      }
+    }
+
+    const lvl = this.sim.intensity;
+    let env = 1;
+    if (!this.sim.rampMode) {
+      const p = this.sim.elapsed / this.sim.duration;
+      if (p < 0.18) env = p / 0.18;
+      else if (p > 0.78) env = Math.max(0, (1 - p) / 0.22);
+    } else {
+      env = Math.min(1, this.sim.rampStepElapsed / 0.35);
+    }
+
+    const t = this.sim.elapsed;
+    const waveX = (Math.sin(t * lvl.freq * Math.PI * 2) * 0.7 + Math.sin(t * lvl.freq * 3.7) * 0.3) * env;
+    const waveZ = (Math.cos(t * lvl.freq * Math.PI * 1.65) * 0.55 + Math.sin(t * lvl.freq * 2.9) * 0.25) * env;
+
+    this.shakeGroup.position.set(waveX * lvl.amp, 0, waveZ * lvl.amp * 0.55);
+
+    this.sim.currentPga = Math.round(Math.abs(waveX) * lvl.pga);
+    const demandRatio = lvl.minScore / Math.max(15, score);
+
+    const stiffnessFactor = Math.max(0.4, (115 - score) / 55);
+    const swayX = -waveX * lvl.amp * 0.65 * stiffnessFactor;
+    const swayZ = -waveZ * lvl.amp * 0.45 * stiffnessFactor;
+    const twist = (this.design?.symmetry === 'asymmetric' ? 0.14 : 0.02) * waveX * lvl.amp;
+
+    const driftMm = Math.round(Math.hypot(swayX, swayZ) * 10 * 10) / 10;
+    this.sim.peakDriftMm = Math.max(this.sim.peakDriftMm, driftMm);
+
+    if (!this.sim.collapsed) {
+      const targetIntegrity = demandRatio >= 1.0
+        ? Math.max(0, 100 - demandRatio * 108)
+        : (demandRatio >= 0.84 ? Math.round(100 - (demandRatio - 0.72) * 145) : Math.round(100 - demandRatio * 18));
+
+      const dropRate = demandRatio >= 1.0 ? 48 : 22;
+      if (this.sim.integrity > targetIntegrity && env > 0.55) {
+        this.sim.integrity = Math.max(targetIntegrity, this.sim.integrity - dropRate * dt);
+      }
+
+      if (this.sim.integrity <= 18 && demandRatio >= 1.0) {
+        this.sim.integrity = 0;
+        this._triggerCollapse();
+        if (this.sim.rampMode) {
+          this.sim.duration = this.sim.elapsed + 1.6;
+        }
+      }
+
+      this._applyBrickTransforms(swayX, 0, swayZ, twist);
+    }
+
+    if (this.sim.onTick) {
+      this.sim.onTick({
+        testKind: 'earthquake',
+        pga: this.sim.currentPga,
+        wave: waveX,
+        driftMm,
+        integrity: Math.round(this.sim.integrity),
+        intensity: lvl,
+        collapsed: this.sim.collapsed
+      });
+    }
+
+    if (this.sim.elapsed >= this.sim.duration) {
+      this._finishSimulation();
+    }
+  }
+
+  _finishSimulation() {
+    this.sim.running = false;
+    this.shakeGroup.position.set(0, 0, 0);
+    if (!this.sim.collapsed) {
+      this._applyBrickTransforms(0, 0, 0, 0);
+      if (this.sim.testKind === 'earthquake') {
+        this.sim.highestPassed = this.sim.rampMode
+          ? this.sim.rampList[this.sim.rampList.length - 1]
+          : this.sim.intensity;
+      } else {
+        this.sim.maxPassedFreqHz = this.sim.machineMode === 'sweep'
+          ? VIBRATION_MACHINE.maxFreqHz
+          : this.sim.freqHz;
+      }
+    }
+
+    if (this.sim.onComplete) {
+      this.sim.onComplete({
+        testKind: this.sim.testKind,
+        collapsed: this.sim.collapsed,
+        integrity: Math.round(this.sim.integrity),
+        peakDriftMm: this.sim.peakDriftMm,
+        // 地震結果
+        testedIntensity: this.sim.intensity,
+        highestPassed: this.sim.highestPassed,
+        rampMode: this.sim.rampMode,
+        // ZH-VB60S 結果
+        machineMode: this.sim.machineMode,
+        testedFreqHz: this.sim.currentFreqHz,
+        ampMmPP: this.sim.ampMmPP,
+        peakAccelG: this.sim.peakAccelG,
+        maxPassedFreqHz: this.sim.maxPassedFreqHz
+      });
+    }
+  }
+
+  captureSnapshot() {
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
+  _startLoop() {
+    const animate = () => {
+      requestAnimationFrame(animate);
+      const dt = this.clock.getDelta();
+      this.controls.update();
+      this._stepPhysics(dt);
+      this.renderer.render(this.scene, this.camera);
+    };
+    animate();
+  }
+}

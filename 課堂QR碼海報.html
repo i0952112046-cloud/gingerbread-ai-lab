@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>課堂 QR Code 投影海報｜三分力學七分甜</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&family=Noto+Sans+TC:wght@500;700;800;900&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <style>
+    :root {
+      --cream: #FFF9F1;
+      --ginger: #A85B2A;
+      --ginger-dark: #6D3414;
+      --bp-navy: #1A3F63;
+      --bp-blue: #276399;
+      --ink: #2F1D13;
+      --muted: #6E5242;
+      --border: #E8D3BA;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Noto Sans TC', sans-serif;
+      background-color: #EFE5D8;
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 40px;
+    }
+
+    .toolbar {
+      width: 100%;
+      max-width: 820px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .btn {
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: 800;
+      font-size: 0.9rem;
+      padding: 10px 16px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      transition: transform 0.15s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary { background: linear-gradient(135deg, var(--ginger), var(--ginger-dark)); color: #fff; }
+    .btn-blue { background: linear-gradient(135deg, var(--bp-blue), var(--bp-navy)); color: #fff; }
+    .btn-light { background: #fff; color: var(--ink); border: 1.5px solid var(--border); }
+
+    /* A4 / 投影海報卡片 */
+    .poster {
+      width: 100%;
+      max-width: 820px;
+      background-color: var(--cream);
+      background-image:
+        linear-gradient(rgba(39, 99, 153, 0.065) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(39, 99, 153, 0.065) 1px, transparent 1px);
+      background-size: 26px 26px;
+      border-radius: 26px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+      box-shadow: 0 20px 50px rgba(47, 29, 19, 0.16);
+    }
+
+    .poster-banner {
+      background: linear-gradient(135deg, #5B2D14 0%, #8C4A27 48%, #1A3F63 100%);
+      color: #FFF9F1;
+      padding: 32px 36px 28px;
+      text-align: center;
+    }
+
+    .course-kicker {
+      display: inline-block;
+      background: rgba(255, 213, 138, 0.18);
+      border: 1px solid rgba(255, 213, 138, 0.5);
+      color: #FFD58A;
+      font-size: 0.9rem;
+      font-weight: 800;
+      padding: 5px 16px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+      letter-spacing: 0.04em;
+    }
+
+    .poster-title {
+      font-size: clamp(1.7rem, 4vw, 2.45rem);
+      font-weight: 900;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+    }
+
+    .poster-sub {
+      margin-top: 8px;
+      font-size: 1.02rem;
+      color: #E7F0FA;
+      font-weight: 600;
+    }
+
+    .poster-body {
+      padding: 32px 32px 34px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 26px;
+      align-items: center;
+    }
+
+    @media (min-width: 680px) {
+      .poster-body {
+        grid-template-columns: 310px 1fr;
+      }
+    }
+
+    .qr-card {
+      background: #FFFFFF;
+      border: 3px solid var(--ginger);
+      border-radius: 22px;
+      padding: 20px;
+      text-align: center;
+      box-shadow: 0 10px 26px rgba(168, 91, 42, 0.12);
+    }
+
+    .qr-frame {
+      background: #FFFFFF;
+      padding: 10px;
+      border-radius: 14px;
+      display: inline-block;
+    }
+
+    #qrCanvas {
+      display: block;
+      width: 230px;
+      height: 230px;
+    }
+
+    .qr-caption {
+      margin-top: 10px;
+      font-weight: 900;
+      font-size: 1.05rem;
+      color: var(--ginger-dark);
+    }
+
+    .qr-url {
+      margin-top: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--bp-navy);
+      background: #EBF3FA;
+      padding: 6px 10px;
+      border-radius: 8px;
+      word-break: break-all;
+    }
+
+    .steps-panel h2 {
+      font-size: 1.25rem;
+      font-weight: 900;
+      color: var(--bp-navy);
+      margin-bottom: 14px;
+    }
+
+    .step-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.88);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 15px;
+      margin-bottom: 12px;
+    }
+
+    .step-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--ginger), var(--ginger-dark));
+      color: #fff;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .step-item strong {
+      display: block;
+      font-size: 1rem;
+      color: var(--ink);
+    }
+
+    .step-item p {
+      font-size: 0.86rem;
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.45;
+    }
+
+    .spec-strip {
+      background: #FBF2E4;
+      border-top: 1.5px dashed var(--border);
+      padding: 14px 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--ginger-dark);
+    }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar { display: none !important; }
+      .poster { box-shadow: none; max-width: 100%; border-radius: 0; border: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <strong style="color: var(--ginger-dark);">📌 課堂投影與列印專用海報</strong>
+    <div class="toolbar-actions">
+      <a class="btn btn-light" href="https://animated-caramel-b3fe23.netlify.app" target="_blank" rel="noopener">🌐 開啟線上 App</a>
+      <button id="downloadPngBtn" class="btn btn-blue" type="button">⬇️ 下載高解析 PNG（簡報用）</button>
+      <button class="btn btn-primary" type="button" onclick="window.print()">🖨️ 列印 A4 海報</button>
+    </div>
+  </div>
+
+  <article class="poster" id="posterCard">
+    <header class="poster-banner">
+      <div class="course-kicker">生成式 AI 薑餅屋跨域課程｜手機・平板・電腦免安裝即用</div>
+      <h1 class="poster-title">三分力學七分甜</h1>
+      <p class="poster-sub">烘焙師的糖霜・建築師的藍圖｜AI 算磚 × 3D 抗震診斷 × 振動台實測</p>
+    </header>
+
+    <div class="poster-body">
+      <div class="qr-card">
+        <div class="qr-frame">
+          <canvas id="qrCanvas" width="260" height="260"></canvas>
+        </div>
+        <div class="qr-caption">📱 手機掃描立即開始實驗</div>
+        <div class="qr-url">https://animated-caramel-b3fe23.netlify.app</div>
+      </div>
+
+      <div class="steps-panel">
+        <h2>🚀 課堂三階段任務流程</h2>
+
+        <div class="step-item">
+          <span class="step-badge">P1</span>
+          <div>
+            <strong>藍圖拍照上傳 ＆ 精算磚塊</strong>
+            <p>輸入組別名稱，用手機直接拍攝手繪設計稿或模型照片，自動精算統一規格 <strong>3 × 1.5 × 1 cm</strong> 薑餅磚用量與推薦砌法。</p>
+          </div>
+        </div>
+
+        <div class="step-item">
+          <span class="step-badge">P2</span>
+          <div>
+            <strong>3D 立體建模 ＆ 抗震弱點體檢</strong>
+            <p>360° 旋轉檢查應力熱圖與弱點標記，了解高寬比、重心、錯縫咬合與開窗軟腳效應，一鍵套用建築師改良建議。</p>
+          </div>
+        </div>
+
+        <div class="step-item">
+          <span class="step-badge">P3</span>
+          <div>
+            <strong>台灣 3~7 級地震振動台實測</strong>
+            <p>啟動即時物理晃動模擬，挑戰最高耐震級數，並下載「組別抗震建築認證報告」圖卡上傳繳交！</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="spec-strip">
+      <span>🧱 統一磚塊規格：3.0 × 1.5 × 1.0 cm（含 10% 損耗備料）</span>
+      <span>📱 支援 iOS / Android 相機拍照 ＆ 加入主畫面</span>
+    </footer>
+  </article>
+
+  <script>
+    const APP_URL = 'https://animated-caramel-b3fe23.netlify.app';
+
+    function drawQrToCanvas(canvas, url, size = 260) {
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, size, size);
+
+      if (typeof qrcode === 'function') {
+        const qr = qrcode(0, 'H');
+        qr.addData(url);
+        qr.make();
+        const count = qr.getModuleCount();
+        const quiet = 2;
+        const cell = size / (count + quiet * 2);
+        ctx.fillStyle = '#2F1D13';
+        for (let r = 0; r < count; r++) {
+          for (let c = 0; c < count; c++) {
+            if (qr.isDark(r, c)) {
+              ctx.fillRect(
+                Math.floor((c + quiet) * cell),
+                Math.floor((r + quiet) * cell),
+                Math.ceil(cell),
+                Math.ceil(cell)
+              );
+            }
+          }
+        }
+      }
+    }
+
+    drawQrToCanvas(document.getElementById('qrCanvas'), APP_URL, 260);
+
+    // 匯出高解析 1200×900 簡報/海報 PNG
+    document.getElementById('downloadPngBtn').addEventListener('click', () => {
+      const W = 1200, H = 820;
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+
+      // 背景與藍圖格線
+      ctx.fillStyle = '#FFF9F1';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(39, 99, 153, 0.08)';
+      for (let x = 0; x <= W; x += 28) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y <= H; y += 28) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+      // 頂部橫幅
+      const g = ctx.createLinearGradient(0, 0, W, 190);
+      g.addColorStop(0, '#5B2D14');
+      g.addColorStop(0.5, '#8C4A27');
+      g.addColorStop(1, '#1A3F63');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, 195);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFD58A';
+      ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+      ctx.fillText('生成式 AI 薑餅屋跨域課程｜手機掃描免安裝即用', W / 2, 52);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 54px "Noto Sans TC", sans-serif';
+      ctx.fillText('三分力學七分甜', W / 2, 122);
+      ctx.fillStyle = '#E7F0FA';
+      ctx.font = 'bold 24px "Noto Sans TC", sans-serif';
+      ctx.fillText('烘焙師的糖霜・建築師的藍圖｜AI 算磚 × 3D 抗震診斷 × 振動台實測', W / 2, 166);
+
+      // 左側 QR 框
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#A85B2A';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(64, 240, 390, 460, 24); ctx.fill(); ctx.stroke();
+
+      const qrTmp = document.createElement('canvas');
+      drawQrToCanvas(qrTmp, APP_URL, 310);
+      ctx.drawImage(qrTmp, 104, 268, 310, 310);
+
+      ctx.fillStyle = '#6D3414';
+      ctx.font = '900 26px "Noto Sans TC", sans-serif';
+      ctx.fillText('📱 手機掃描立即開始', 259, 622);
+      ctx.fillStyle = '#1A3F63';
+      ctx.font = 'bold 17px "JetBrains Mono", monospace';
+      ctx.fillText(APP_URL, 259, 666);
+
+      // 右側步驟
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1A3F63';
+      ctx.font = '900 30px "Noto Sans TC", sans-serif';
+      ctx.fillText('🚀 課堂三階段任務流程', 504, 282);
+
+      const steps = [
+        ['P1', '藍圖拍照上傳 ＆ 精算 3×1.5×1 cm 磚塊', '拍攝手繪設計稿或實體照片，自動識別並計算磚塊總數與推薦砌法。'],
+        ['P2', '3D 逐磚立體化 ＆ 抗震弱點診斷', '檢視應力熱圖與結構弱點，一鍵套用扶壁、錯縫砌法與剪力牆改良。'],
+        ['P3', '台灣 3~7 級地震振動台實測與報告', '模擬即時晃動與倒塌物理，匯出組別抗震建築認證圖卡繳交！']
+      ];
+
+      steps.forEach(([badge, title, desc], i) => {
+        const y = 314 + i * 130;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#E8D3BA';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(504, y, 632, 110, 16); ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = '#A85B2A';
+        ctx.beginPath(); ctx.roundRect(524, y + 24, 54, 54, 12); ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(badge, 551, y + 59);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#2F1D13';
+        ctx.font = '900 23px "Noto Sans TC", sans-serif';
+        ctx.fillText(title, 596, y + 46);
+        ctx.fillStyle = '#6E5242';
+        ctx.font = '600 18px "Noto Sans TC", sans-serif';
+        ctx.fillText(desc, 596, y + 82);
+      });
+
+      // 底部資訊條
+      ctx.fillStyle = '#FBF2E4';
+      ctx.fillRect(0, 748, W, 72);
+      ctx.fillStyle = '#6D3414';
+      ctx.font = 'bold 21px "Noto Sans TC", sans-serif';
+      ctx.fillText('🧱 統一磚塊規格：3.0 × 1.5 × 1.0 cm（含 10% 備料）     📱 支援 iPhone / Android 直接拍照上傳', 64, 792);
+
+      const a = document.createElement('a');
+      a.href = c.toDataURL('image/png');
+      a.download = '三分力學七分甜_課堂QR碼投影海報.png';
+      a.click();
+    });
+  </script>
+</body>
+</html>

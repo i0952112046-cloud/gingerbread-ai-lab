@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#8C4A27" />
+  <meta name="description" content="三分力學七分甜 — 烘焙師的糖霜・建築師的藍圖｜生成式AI薑餅屋跨域課程互動APP" />
+  <title>三分力學七分甜｜生成式AI薑餅屋抗震藍圖實驗室</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+TC:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M18 5L4 16.5H8.5V30H27.5V16.5H32L18 5Z" fill="#E39D5B" stroke="#FFF9F1" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M14 30V21.5C14 19.2909 15.7909 17.5 18 17.5C20.2091 17.5 22 19.2909 22 21.5V30" fill="#FFF9F1"/>
+            <path d="M6 16.5C9.5 19.5 12.5 16 15.5 18.5C18.5 21 21 17 24 19C26.5 20.5 29 18 30 16.5" stroke="#FFF9F1" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">三分力學七分甜 <span class="accent-bp">AI 建築實驗室</span></h1>
+          <p class="brand-subtitle">烘焙師的糖霜・建築師的藍圖｜生成式 AI 薑餅屋跨域課程</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="group-input-wrap">
+          <label for="groupNameInput">組別</label>
+          <input id="groupNameInput" type="text" value="第 1 組" maxlength="16" placeholder="輸入組別名稱" />
+        </div>
+        <button id="openAiSettingsBtn" class="ai-status-btn" type="button" title="設定 Gemini AI 辨識模式">
+          <span class="status-dot"></span>
+          <span id="aiModeLabel">雙模智慧辨識</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Desktop 3-Part Stepper -->
+  <nav class="stepper-bar" aria-label="課程實驗步驟">
+    <div class="stepper-list">
+      <button class="step-tab active" data-step="1" type="button">
+        <span class="step-num">P1</span>
+        <span class="step-meta">
+          <strong>Part 1｜圖稿識別與磚塊精算</strong>
+          <span>拍照上傳手繪稿・3×1.5×1 cm 統一磚塊計算</span>
+        </span>
+      </button>
+      <button class="step-tab" data-step="2" type="button">
+        <span class="step-num">P2</span>
+        <span class="step-meta">
+          <strong>Part 2｜3D 立體化與抗震診斷</strong>
+          <span>立體結構弱點熱圖・一鍵套用建築改良建議</span>
+        </span>
+      </button>
+      <button class="step-tab" data-step="3" type="button">
+        <span class="step-num">P3</span>
+          <span class="step-meta">
+            <strong>Part 3｜ZH-VB60S 振動實測報告</strong>
+            <span>15–60Hz 機械振動台／地震模擬・匯出認證</span>
+          </span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Workspace -->
+  <main class="main-container">
+    <!-- ==================== PART 1 ==================== -->
+    <section id="part-1" class="part-section active">
+      <div class="grid-2col">
+        <!-- Left: Upload / Camera / Samples -->
+        <div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📸 上傳薑餅屋手繪稿或實作照片</h2>
+                <p class="card-desc">支援手機直接拍照、相簿挑選，或先試用課堂範例藍圖體驗辨識</p>
+              </div>
+              <span class="pill-tag">Part 1</span>
+            </div>
+
+            <div id="uploadZone" class="upload-zone">
+              <div style="font-size: 2rem; line-height: 1;">🏠✏️</div>
+              <p style="font-weight: 800; margin-top: 6px;">拖放圖片到這裡，或點擊下方按鈕上傳</p>
+              <p style="font-size: 0.78rem; color: var(--cocoa-muted); margin-top: 2px;">
+                建議正面拍攝手繪藍圖、立面草圖或薑餅屋實體模型
+              </p>
+
+              <div class="upload-actions">
+                <label class="btn btn-primary" for="cameraInput">📷 手機拍照上傳</label>
+                <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden />
+
+                <label class="btn btn-secondary" for="fileInput">🖼️ 選擇相簿圖片</label>
+                <input id="fileInput" type="file" accept="image/*" hidden />
+              </div>
+
+              <div id="uploadPreviewWrap" class="upload-preview-wrap">
+                <span id="visionBadge" class="vision-badge-overlay">等待辨識</span>
+                <canvas id="uploadPreviewCanvas" class="upload-preview-canvas"></canvas>
+              </div>
+
+              <div style="margin-top: 12px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+                <button id="reanalyzeBtn" class="btn btn-blueprint btn-sm" type="button" disabled>
+                  ✨ 重新執行 AI 藍圖識別
+                </button>
+              </div>
+            </div>
+
+            <div style="margin-top: 16px;">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-size: 0.82rem; font-weight: 800; color: var(--cocoa-ink);">🎨 快速載入課堂手繪範例</span>
+                <span style="font-size: 0.72rem; color: var(--cocoa-muted);">點選立即辨識並建立 3D 模型</span>
+              </div>
+              <div id="sampleGrid" class="sample-grid"></div>
+            </div>
+
+            <div id="aiInsightBox" class="ai-insight-box">
+              <strong>🤖 藍圖識別摘要</strong>
+              <span id="aiInsightText">請上傳你們組別的薑餅屋手繪稿或點選上方範例，系統將自動偵測建築比例、屋頂形式、開窗位置並精算 3×1.5×1 cm 磚塊用量！</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Brick Estimation & Parametric Tuning -->
+        <div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">🧱 統一規格磚塊精算清單 (BOM)</h2>
+                <p class="card-desc">單塊薑餅磚尺寸固定為 <strong>3.0 × 1.5 × 1.0 cm</strong>（體積 4.5 cm³）</p>
+              </div>
+              <span class="pill-tag warm" id="brickScaleBadge">3×1.5×1 cm</span>
+            </div>
+
+            <div class="brick-spec-banner">
+              <div>
+                <div style="font-size: 0.76rem; color: #F5DEC3;">預估總需求磚數（含 10% 切磚/損耗備料）</div>
+                <div class="brick-spec-total">
+                  <span id="totalBricksWithBuffer" class="big-num">--</span>
+                  <span style="font-weight: 700;">塊</span>
+                  <span style="font-size: 0.8rem; color: #F5DEC3;">（淨需求 <strong id="netBricksNum">--</strong> 塊）</span>
+                </div>
+              </div>
+              <div class="brick-spec-meta">
+                <div>糖霜估計：<strong id="icingGramsNum">--</strong> g</div>
+                <div>結構總重：<strong id="totalWeightNum">--</strong> g</div>
+              </div>
+            </div>
+
+            <!-- 20×20×30 外盒與左右 3cm 夾具淨空檢核卡 -->
+            <div id="complianceBoxPart1" class="compliance-box">
+              <div class="compliance-head">
+                <strong id="complianceTitlePart1">✓ 符合 20×20×30 cm 外盒與左右 3 cm 夾具淨空規範</strong>
+                <button id="autoFitComplianceBtn" class="btn btn-danger btn-sm" type="button" style="display: none;">
+                  📐 一鍵合規縮放
+                </button>
+              </div>
+              <div id="complianceDescPart1">底板 20×20 cm，左右各內縮 3 cm 為機械夾具固定區（禁建／禁裝飾），實際含屋簷淨寬須 ≤ 14.0 cm、深 ≤ 20.0 cm、高 ≤ 30.0 cm。</div>
+              <div id="complianceDimsPart1" class="compliance-specs"></div>
+            </div>
+
+            <!-- Orientation Switch (Auto-recommended + Toggle) -->
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <span style="font-size: 0.82rem; font-weight: 800;">📐 磚塊堆疊方向（系統依比例自動推薦，可手動切換）</span>
+            </div>
+            <div class="orientation-switch">
+              <button id="orientFlatBtn" class="orient-card active" data-orient="flat" type="button">
+                <span class="rec-tag">系統推薦</span>
+                <strong>標準平砌（厚牆穩固）</strong>
+                <span>佔地 3×1.5 cm・每層高 1.0 cm</span>
+              </button>
+              <button id="orientEdgeBtn" class="orient-card" data-orient="edge" type="button">
+                <span class="rec-tag">系統推薦</span>
+                <strong>薄牆立砌（省磚輕量）</strong>
+                <span>佔地 3×1.0 cm・每層高 1.5 cm</span>
+              </button>
+            </div>
+            <p id="orientReasonText" style="font-size: 0.78rem; color: var(--bp-navy); margin-bottom: 12px; background: var(--bp-light); padding: 7px 10px; border-radius: 8px;"></p>
+
+            <!-- BOM Breakdown -->
+            <div class="bom-grid">
+              <div class="bom-item">
+                <div class="bom-label">四面外牆</div>
+                <div id="bomWalls" class="bom-val">--</div>
+                <div class="bom-sub">已扣門窗開孔</div>
+              </div>
+              <div class="bom-item">
+                <div class="bom-label">屋頂結構</div>
+                <div id="bomRoof" class="bom-val">不計磚</div>
+                <div id="bomRoofSub" class="bom-sub">學生自行製作</div>
+              </div>
+              <div class="bom-item">
+                <div class="bom-label">地基／補強</div>
+                <div id="bomExtra" class="bom-val">--</div>
+                <div class="bom-sub">扶壁與剪力牆</div>
+              </div>
+              <div class="bom-item">
+                <div class="bom-label">總層數</div>
+                <div id="bomCourses" class="bom-val">--</div>
+                <div class="bom-sub">牆體砌築層數</div>
+              </div>
+            </div>
+
+            <!-- Interactive Dimension & Design Tuning -->
+            <details open style="border-top: 1px dashed var(--border-warm); padding-top: 12px;">
+              <summary style="font-size: 0.88rem; font-weight: 800; cursor: pointer; margin-bottom: 12px; color: var(--cocoa-ink);">
+                🎛️ 微調辨識尺寸與構造細節（即時同步磚數與 3D 模型）
+              </summary>
+              <div class="param-grid">
+                <div class="field-group">
+                  <label>正面寬度 (W｜建議 ≤ 12.5 cm) <span id="valWidth" class="val-badge">12 cm</span></label>
+                  <input id="inputWidth" type="range" min="6" max="18" step="1.5" value="12" />
+                </div>
+                <div class="field-group">
+                  <label>建築深度 (D｜上限 20 cm) <span id="valDepth" class="val-badge">15 cm</span></label>
+                  <input id="inputDepth" type="range" min="9" max="19.5" step="1.5" value="15" />
+                </div>
+                <div class="field-group">
+                  <label>牆體高度 (H｜總高上限 30 cm) <span id="valHeight" class="val-badge">10 cm</span></label>
+                  <input id="inputHeight" type="range" min="6" max="26" step="1" value="10" />
+                </div>
+                <div class="field-group">
+                  <label>開窗與門洞比例 <span id="valOpening" class="val-badge">25%</span></label>
+                  <input id="inputOpening" type="range" min="10" max="55" step="5" value="25" />
+                </div>
+                <div class="field-group">
+                  <label for="selectRoofType">屋頂型式</label>
+                  <select id="selectRoofType">
+                    <option value="gable">經典雙坡斜頂 (Gable)</option>
+                    <option value="steep">高聳尖塔斜頂 (Steep)</option>
+                    <option value="flat">現代平屋頂 (Flat)</option>
+                    <option value="pyramid">四坡金字塔頂 (Pyramid)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="selectBondType">砌磚排列工法</label>
+                  <select id="selectBondType">
+                    <option value="running">交丁錯縫砌法 (抗剪佳)</option>
+                    <option value="stack">齊縫通縫直疊 (易裂開)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="selectRoofWeight">自製屋頂負重估計（不計磚數）</label>
+                  <select id="selectRoofWeight">
+                    <option value="light">輕量薄餅片（少裝飾・抗振佳）</option>
+                    <option value="medium">標準手工屋頂（含糖霜與適量糖果）</option>
+                    <option value="heavy">厚重豪華屋頂（多層餅片與大量裝飾）</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="selectSymmetry">平面對稱性</label>
+                  <select id="selectSymmetry">
+                    <option value="symmetric">左右對稱配置</option>
+                    <option value="asymmetric">不對稱／偏心造型</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+
+            <div class="section-footer-nav">
+              <button id="goPart2Btn" class="btn btn-primary btn-block" type="button">
+                前往 Part 2：生成 3D 薑餅屋並進行抗震診斷 →
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PART 2 ==================== -->
+    <section id="part-2" class="part-section">
+      <div class="grid-2col wide-left">
+        <!-- Left: 3D Architectural Viewport (Moved between Part 2 & Part 3 seamlessly!) -->
+        <div>
+          <div class="card" style="padding: 14px;">
+            <div class="card-header" style="margin-bottom: 10px;">
+              <div>
+                <h2 class="card-title">🏗️ 3D 磚塊立體化模型與應力熱圖</h2>
+                <p class="card-desc">單指旋轉・雙指縮放｜每一塊皆按 3×1.5×1 cm 比例真實砌築</p>
+              </div>
+              <span id="part2BrickBadge" class="pill-tag warm">-- 塊磚</span>
+            </div>
+
+            <div id="viewportHostPart2">
+              <div id="shared3DViewport" class="viewport-shell">
+                <div class="viewport-toolbar">
+                  <div class="viewport-toolbar-group">
+                    <button id="toggleHeatmapBtn" class="vp-chip active" type="button">🔥 應力熱圖</button>
+                    <button id="toggleBoxFrameBtn" class="vp-chip active" type="button">📦 20×20×30盒框</button>
+                    <button id="toggleCutawayBtn" class="vp-chip" type="button">🔪 剖面透視</button>
+                    <button id="toggleMarkersBtn" class="vp-chip active" type="button">📍 弱點標記</button>
+                    <button id="toggleBlueprintBtn" class="vp-chip" type="button">📐 藍圖線框</button>
+                  </div>
+                  <div class="viewport-toolbar-group">
+                    <button id="resetCameraBtn" class="vp-chip" type="button">↺ 重置視角</button>
+                  </div>
+                </div>
+                <div class="viewport-hud-bottom">
+                  <span id="hudDimText" class="hud-pill">W15 × D12 × H12 cm</span>
+                  <span id="hudCenterText" class="hud-pill">重心高度 -- cm</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Stress Color Legend -->
+            <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 0.76rem; color: var(--cocoa-muted);">
+              <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <span><strong style="color: var(--safe);">● 綠色</strong> 受力穩定</span>
+                <span><strong style="color: var(--warn);">● 琥珀</strong> 應力集中／需留意</span>
+                <span><strong style="color: var(--danger);">● 紅色</strong> 抗震高風險弱點</span>
+              </div>
+              <span id="activeReinforceSummary" style="font-weight: 700; color: var(--bp-blue);">尚未加裝補強構件</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Seismic Diagnosis & Actionable Suggestions -->
+        <div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📊 建築結構抗震力學體檢</h2>
+                <p class="card-desc">依據重心、高寬比、砌法咬合、開孔率與抗扭轉綜合評估</p>
+              </div>
+              <span class="pill-tag">Part 2</span>
+            </div>
+
+            <div id="improvementDiffPill" class="diff-pill" style="display: none;"></div>
+
+            <div class="score-banner">
+              <div id="seismicGradeRing" class="score-ring grade-B">72</div>
+              <div class="score-meta">
+                <h3 id="seismicHeadline">結構評級 B｜可承受約 5 弱震度</h3>
+                <p id="seismicSummaryText">分析完成！以下已標出最容易在地震中龜裂或倒塌的弱點位置。</p>
+              </div>
+            </div>
+
+            <div id="metricBarsContainer" class="metric-bars"></div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin: 14px 0 8px;">
+              <h3 style="font-size: 0.94rem; font-weight: 800;">🔍 弱點位置與修改建議</h3>
+              <button id="restoreOriginalBtn" class="btn btn-secondary btn-sm" type="button" style="display: none;">
+                ↩ 還原原始稿
+              </button>
+            </div>
+
+            <div id="weakPointsList" class="weak-list"></div>
+
+            <div class="section-footer-nav">
+              <button id="backPart1Btn" class="btn btn-secondary" type="button">← 回 Part 1 微調</button>
+              <button id="goPart3Btn" class="btn btn-blueprint" type="button" style="flex: 1;">
+                前往 Part 3：振動台抗震實測 →
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PART 3 ==================== -->
+    <section id="part-3" class="part-section">
+      <div class="grid-2col wide-left">
+        <!-- Left: 3D Shake Table Stage -->
+        <div>
+          <div class="card" style="padding: 14px;">
+            <div class="card-header" style="margin-bottom: 10px;">
+              <div>
+                <h2 class="card-title">⚙️ ZH-VB60S 機械振動測試台 ＆ 地震模擬舞台</h2>
+                <p class="card-desc">20×20 cm 底板左右內縮 3 cm 夾具壓條鎖固・支援 15–60 Hz 垂直定頻／掃頻與地震測試</p>
+              </div>
+              <span id="shakeStatusPill" class="pill-tag safe">待命中</span>
+            </div>
+
+            <div id="viewportHostPart3"></div>
+
+            <div style="margin-top: 10px;">
+              <div class="seismograph-box">
+                <div class="seismo-header">
+                  <span>SEISMOGRAPH｜即時地震加速度儀</span>
+                  <span id="seismoReadout">PGA: 0 gal ｜ 頂層位移: 0.0 mm</span>
+                </div>
+                <canvas id="seismographCanvas" width="600" height="76"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Shake Controls & Report Export -->
+        <div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">🎛️ 振動測試控制台（對標實體機台）</h2>
+                <p class="card-desc">切換「ZH-VB60S 機械振動系統」定頻／掃頻，或「台灣地震震度」測試</p>
+              </div>
+              <span class="pill-tag danger">Part 3</span>
+            </div>
+
+            <!-- 空間合規上機鎖固警示 -->
+            <div id="complianceAlertPart3" class="compliance-box violation" style="display: none;">
+              <div class="compliance-head">
+                <strong>⚠️ 目前尺寸超出夾具淨空／裝箱上限，實體機台將無法鎖固！</strong>
+                <button id="autoFitPart3Btn" class="btn btn-danger btn-sm" type="button">📐 一鍵合規修正</button>
+              </div>
+              <div id="complianceAlertPart3Text"></div>
+            </div>
+
+            <!-- 測試模式雙分頁 -->
+            <div class="mode-tabs" role="tablist">
+              <button id="tabMachineBtn" class="mode-tab-btn active" type="button">⚙️ ZH-VB60S 機械振動 (15-60Hz)</button>
+              <button id="tabQuakeBtn" class="mode-tab-btn" type="button">🌊 台灣地震震度 (3-7級)</button>
+            </div>
+
+            <!-- 模式 A：ZH-VB60S 經濟型機械振動測試系統 -->
+            <div id="panelMachineMode">
+              <div class="machine-spec-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                  <strong>對標機台：振弘 TALENTS ZH-VB60S 經濟型機械振動測試系統</strong>
+                  <a href="https://www.zh-talents.com/zh-TW/economical-mechanical-vibration-test-system-product/" target="_blank" rel="noopener" style="color:var(--bp-blue); font-weight:800; text-decoration:underline;">機台規格 ↗</a>
+                </div>
+                <div style="margin-top:3px;">垂直振動・頻率 15–60 Hz・最大振幅 2.5 mm p-p・上限 14 g｜預估本屋自然共振點：<strong id="predResonanceHz">-- Hz</strong></div>
+              </div>
+
+              <div id="machinePresetGrid" class="machine-preset-grid"></div>
+
+              <div class="param-grid" style="margin-bottom: 12px;">
+                <div class="field-group">
+                  <label>定頻頻率 (Hz) <span id="valMachineFreq" class="val-badge">25 Hz</span></label>
+                  <input id="inputMachineFreq" type="range" min="15" max="60" step="1" value="25" />
+                </div>
+                <div class="field-group">
+                  <label>峰峰值振幅 (mm p-p) <span id="valMachineAmp" class="val-badge">2.0 mm</span></label>
+                  <input id="inputMachineAmp" type="range" min="0.5" max="2.5" step="0.1" value="2.0" />
+                </div>
+              </div>
+
+              <div style="font-size:0.78rem; color:var(--bp-navy); margin-bottom:10px; font-family:var(--font-mono);">
+                目前設定理論峰值加速度：<strong id="calcAccelG">-- g</strong>（機台上限 14.0 g）
+              </div>
+            </div>
+
+            <!-- 模式 B：台灣地震震度分級 -->
+            <div id="panelQuakeMode" style="display: none;">
+              <div id="intensityGrid" class="intensity-grid"></div>
+            </div>
+
+            <div class="integrity-wrap">
+              <div class="integrity-head">
+                <span>結構完整度（糖霜膠結承受度）</span>
+                <span id="integrityPctText" style="font-family: var(--font-mono);">100%</span>
+              </div>
+              <div class="integrity-bar">
+                <div id="integrityFill" class="integrity-fill"></div>
+              </div>
+            </div>
+
+            <div class="shake-action-row">
+              <button id="startShakeBtn" class="btn btn-danger" type="button">
+                ⚡ 啟動定頻振動測試
+              </button>
+              <button id="startRampBtn" class="btn btn-blueprint" type="button">
+                📈 15→60Hz 掃頻共振
+              </button>
+            </div>
+            <div style="margin-top: 8px;">
+              <button id="resetShakeBtn" class="btn btn-secondary btn-block btn-sm" type="button">
+                🔄 重置振動台並復原薑餅屋
+              </button>
+            </div>
+
+            <div id="testResultBanner" class="test-result-banner">
+              <strong id="testResultTitle" style="font-size: 1rem; display: block; margin-bottom: 4px;"></strong>
+              <p id="testResultBody" style="font-size: 0.84rem;"></p>
+            </div>
+
+            <div style="margin-top: 16px; padding-top: 14px; border-top: 1.5px dashed var(--border-warm);">
+              <h3 style="font-size: 0.92rem; font-weight: 800; margin-bottom: 8px;">🏆 課程成果學習單與認證圖卡</h3>
+              <p style="font-size: 0.8rem; color: var(--cocoa-muted); margin-bottom: 10px;">
+                自動整合組別名稱、手繪稿、3D 模型截圖、3×1.5×1 cm 磚塊清單、改良前後分數與最高耐震級數！
+              </p>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button id="generateReportBtn" class="btn btn-primary" type="button" style="flex: 1;">
+                  📄 生成組別抗震認證報告
+                </button>
+                <button id="backPart2Btn" class="btn btn-secondary" type="button">
+                  ← 回去補強結構
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-nav" aria-label="手機版步驟導覽">
+    <button class="mobile-nav-btn active" data-step="1" type="button">
+      <span class="nav-badge">Part 1</span>
+      <span>圖稿與算磚</span>
+    </button>
+    <button class="mobile-nav-btn" data-step="2" type="button">
+      <span class="nav-badge">Part 2</span>
+      <span>3D抗震診斷</span>
+    </button>
+    <button class="mobile-nav-btn" data-step="3" type="button">
+      <span class="nav-badge">Part 3</span>
+      <span>振動台實測</span>
+    </button>
+  </nav>
+
+  <!-- AI Settings Modal -->
+  <div id="aiSettingsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="aiModalTitle" style="font-size: 1.05rem; font-weight: 800;">🤖 生成式 AI 圖像辨識設定（雙模式）</h3>
+        <button id="closeAiModalBtn" class="modal-close" type="button" aria-label="關閉">×</button>
+      </div>
+      <p style="font-size: 0.84rem; color: var(--cocoa-muted); margin-bottom: 12px;">
+        本系統預設內建<strong>「免 Key 智慧圖像輪廓分析引擎」</strong>，免設定即可於課堂直接辨識手繪稿。若老師或學生有 <strong>Google Gemini API Key</strong>，填入後即可啟用真正的多模態生成式 AI 深度看圖辨識與客製建築評語！
+      </p>
+
+      <label style="font-size: 0.84rem; font-weight: 700; display: block;">
+        Gemini API Key（僅安全儲存於本機瀏覽器 localStorage）
+        <input id="geminiKeyInput" class="input-text" type="password" placeholder="貼上 AIza... 開頭的 API Key（留空則使用內建引擎）" />
+      </label>
+
+      <label style="font-size: 0.84rem; font-weight: 700; display: block; margin-top: 12px;">
+        Gemini 模型名稱
+        <select id="geminiModelSelect" class="input-text">
+          <option value="gemini-2.5-flash">gemini-2.5-flash（推薦・快速精準）</option>
+          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro（高深度分析）</option>
+        </select>
+      </label>
+
+      <div style="display: flex; gap: 8px; margin-top: 16px;">
+        <button id="saveAiSettingsBtn" class="btn btn-blueprint" type="button" style="flex: 1;">儲存設定</button>
+        <button id="clearAiKeyBtn" class="btn btn-secondary" type="button">清除 Key（切回內建）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report Export Modal -->
+  <div id="reportModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-box" style="max-width: 660px;">
+      <div class="modal-header">
+        <h3 id="reportModalTitle" style="font-size: 1.05rem; font-weight: 800;">🏆 三分力學七分甜｜抗震建築認證報告</h3>
+        <button id="closeReportModalBtn" class="modal-close" type="button" aria-label="關閉">×</button>
+      </div>
+      <img id="reportPreviewImg" class="report-preview-img" alt="組別抗震認證報告預覽" />
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button id="downloadReportBtn" class="btn btn-primary" type="button" style="flex: 1;">⬇️ 下載成果圖卡 (PNG)</button>
+        <button id="printReportBtn" class="btn btn-secondary" type="button">🖨️ 列印學習單</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
