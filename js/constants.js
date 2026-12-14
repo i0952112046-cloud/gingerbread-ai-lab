@@ -136,7 +136,7 @@ export const SAMPLE_PRESETS = [
     design: {
       title: '大落地窗甜點玻璃屋',
       width: 12,
-      depth: 16.5,
+      depth: 15,
       wallHeight: 12,
       roofType: 'flat',
       roofWeight: 'medium',

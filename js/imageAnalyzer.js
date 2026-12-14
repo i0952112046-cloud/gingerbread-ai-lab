@@ -200,117 +200,196 @@ export function drawDetectionOverlay(canvas, img, boxInfo, design) {
 }
 
 /**
- * Mode A: 內建前端電腦視覺輪廓辨識引擎（多層切面掃描屋頂形狀、斜率與頂點偏心度）
+ * Mode A: 內建前端電腦視覺引擎（Sobel 強邊緣斜率方向直方圖 + 前景輪廓分析）
+ * 專為「真實薑餅屋照片（具複雜背景）」與「學生手繪草圖」雙重場景最佳化！
  */
 function analyzeImageLocally(img) {
-  const size = 180;
+  const size = 200;
   const off = document.createElement('canvas');
   const ratio = img.height / Math.max(1, img.width);
   off.width = size;
-  off.height = Math.max(80, Math.round(size * ratio));
+  off.height = Math.max(90, Math.round(size * ratio));
   const ctx = off.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, off.width, off.height);
 
   const { width: w, height: h } = off;
   const data = ctx.getImageData(0, 0, w, h).data;
 
-  const gray = new Float32Array(w * h);
+  // 1. 灰階與 3×3 輕度高斯平滑（抑制雜訊與照片顆粒）
+  const rawGray = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) {
-    gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+    rawGray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  }
+  const gray = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      gray[i] = (
+        rawGray[i - w - 1] + 2 * rawGray[i - w] + rawGray[i - w + 1] +
+        2 * rawGray[i - 1] + 4 * rawGray[i]     + 2 * rawGray[i + 1] +
+        rawGray[i + w - 1] + 2 * rawGray[i + w] + rawGray[i + w + 1]
+      ) / 16;
+    }
   }
 
-  const cornerAvg = (gray[0] + gray[w - 1] + gray[(h - 1) * w] + gray[h * w - 1]) / 4;
-
-  const edge = new Float32Array(w * h);
-  let minX = w, maxX = 0, minY = h, maxY = 0;
-  let edgeCount = 0;
+  // 2. 計算全圖 Sobel 梯度（gx, gy, mag）與動態強邊緣門檻（自動濾除真實照片背景散景！）
+  const gxArr = new Float32Array(w * h);
+  const gyArr = new Float32Array(w * h);
+  const magArr = new Float32Array(w * h);
+  const magsSample = [];
 
   for (let y = 2; y < h - 2; y++) {
     for (let x = 2; x < w - 2; x++) {
-      const idx = y * w + x;
-      const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
-      const gy = Math.abs(gray[idx + w] - gray[idx - w]);
-      const mag = gx + gy;
-      const contrastBg = Math.abs(gray[idx] - cornerAvg);
-      if (mag > 32 || contrastBg > 38) {
-        edge[idx] = 1;
+      const i = y * w + x;
+      const gx =
+        -gray[i - w - 1] + gray[i - w + 1]
+        - 2 * gray[i - 1] + 2 * gray[i + 1]
+        - gray[i + w - 1] + gray[i + w + 1];
+      const gy =
+        -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1]
+        + gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1];
+      const mag = Math.hypot(gx, gy);
+      gxArr[i] = gx;
+      gyArr[i] = gy;
+      magArr[i] = mag;
+      if (mag > 18) magsSample.push(mag);
+    }
+  }
+
+  magsSample.sort((a, b) => a - b);
+  // 取前 28% 最清晰強邊緣作為建築主體邊界（自動忽略照片背景虛化雜物）
+  const strongThresh = magsSample.length > 60
+    ? Math.max(48, magsSample[Math.floor(magsSample.length * 0.72)])
+    : 48;
+
+  const edge = new Uint8Array(w * h);
+  let minX = w, maxX = 0, minY = h, maxY = 0;
+  let edgeCount = 0;
+
+  for (let y = 3; y < h - 3; y++) {
+    for (let x = 3; x < w - 3; x++) {
+      const i = y * w + x;
+      if (magArr[i] >= strongThresh) {
+        edge[i] = 1;
         edgeCount++;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+        // 尋找集中前景邊界（略過最外側 5% 邊緣雜訊）
+        if (x > w * 0.05 && x < w * 0.95 && y > h * 0.03 && y < h * 0.97) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
       }
     }
   }
 
-  if (edgeCount < 40 || maxX - minX < 16 || maxY - minY < 16) {
-    minX = Math.round(w * 0.15);
-    maxX = Math.round(w * 0.85);
-    minY = Math.round(h * 0.15);
-    maxY = Math.round(h * 0.88);
+  if (edgeCount < 30 || maxX - minX < 20 || maxY - minY < 20) {
+    minX = Math.round(w * 0.14);
+    maxX = Math.round(w * 0.86);
+    minY = Math.round(h * 0.10);
+    maxY = Math.round(h * 0.90);
   }
 
   const boxW = maxX - minX;
   const boxH = maxY - minY;
   const aspect = boxH / Math.max(1, boxW);
 
-  // 1. 多層切面掃描屋頂輪廓（準確分辨 平頂 / 雙坡 / 尖塔 / 單坡 / 四坡金字塔）
-  const scanBand = (yFracStart, yFracEnd) => {
-    const y0 = Math.floor(minY + boxH * yFracStart);
-    const y1 = Math.floor(minY + boxH * yFracEnd);
-    let lx = maxX, rx = minX, sumX = 0, cnt = 0;
+  // 3. 核心屋頂型式分類器：上半部（0% ~ 55%）強邊緣「線段方向角度直方圖」
+  // edgeAngle = 邊緣切線方向（垂直於梯度方向），折疊至 [0°, 180°)
+  //   0° / 180° = 水平線 (平屋頂 —)
+  //   18° ~ 72° = 往右下或左上傾斜 (\)
+  //  108° ~ 162° = 往右上或左下傾斜 (/)
+  //   78° ~ 102° = 垂直牆柱線 (|)
+  let diagPosEnergy = 0;  // "/" 斜坡能量
+  let diagNegEnergy = 0;  // "\" 斜坡能量
+  let steepDiagEnergy = 0; // 陡峭斜坡 (>= 50°)
+  let gentleDiagEnergy = 0; // 溫和斜坡 (18° ~ 49°)
+  let horizTopEnergy = 0; // 頂部水平平頂線能量 (限前 26% 高度)
+  let weightedSlopeDeg = 0;
+  let totalDiagEnergy = 0;
+
+  const roiX0 = Math.floor(minX + boxW * 0.08);
+  const roiX1 = Math.ceil(maxX - boxW * 0.08);
+  const roiY0 = Math.floor(minY + boxH * 0.02);
+  const roiY1 = Math.ceil(minY + boxH * 0.54);
+  const topFlatY1 = Math.ceil(minY + boxH * 0.26);
+
+  for (let y = roiY0; y <= roiY1; y++) {
+    for (let x = roiX0; x <= roiX1; x++) {
+      const i = y * w + x;
+      const mag = magArr[i];
+      if (mag < strongThresh) continue;
+
+      // 切線方向（度）：垂直於梯度 (gx, gy) -> (-gy, gx)
+      let deg = Math.atan2(gxArr[i], -gyArr[i]) * (180 / Math.PI);
+      if (deg < 0) deg += 180;
+      if (deg >= 180) deg -= 180;
+
+      // 與水平線夾角 slope (0°=水平, 90°=垂直)
+      const slope = deg <= 90 ? deg : (180 - deg);
+
+      if (slope <= 13) {
+        if (y <= topFlatY1) horizTopEnergy += mag;
+      } else if (slope >= 18 && slope <= 74) {
+        // 真正的斜屋頂邊緣！
+        if (deg < 90) diagNegEnergy += mag;
+        else diagPosEnergy += mag;
+
+        totalDiagEnergy += mag;
+        weightedSlopeDeg += slope * mag;
+        if (slope >= 50) steepDiagEnergy += mag;
+        else gentleDiagEnergy += mag;
+      }
+    }
+  }
+
+  // 輔助判斷：頂部 10% 輪廓是否呈平直寬頂（僅在無明顯斜坡時作為平屋頂確認）
+  const scanSpan = (y0f, y1f) => {
+    const y0 = Math.floor(minY + boxH * y0f);
+    const y1 = Math.floor(minY + boxH * y1f);
+    let lx = maxX, rx = minX;
     for (let y = y0; y <= y1; y++) {
       for (let x = minX; x <= maxX; x++) {
         if (edge[y * w + x]) {
           if (x < lx) lx = x;
           if (x > rx) rx = x;
-          sumX += x;
-          cnt++;
         }
       }
     }
-    const span = rx > lx ? (rx - lx) / Math.max(1, boxW) : 0.7;
-    const centerNorm = cnt > 0 ? ((sumX / cnt) - minX) / Math.max(1, boxW) : 0.5;
-    return { span, centerNorm };
+    return rx > lx ? (rx - lx) / Math.max(1, boxW) : 0.7;
   };
+  const topSpan = scanSpan(0.03, 0.14);
+  const midSpan = scanSpan(0.50, 0.78);
+  const topRatio = topSpan / Math.max(0.25, midSpan);
 
-  const topBand = scanBand(0.02, 0.12);
-  const upperBand = scanBand(0.14, 0.26);
-  const midBand = scanBand(0.48, 0.75);
-  const topRatio = topBand.span / Math.max(0.25, midBand.span);
-  const upperRatio = upperBand.span / Math.max(0.25, midBand.span);
-
-  // 尋找屋簷位置（寬度首次超過中段 82% 的高度比例）
-  let eaveFrac = 0.34;
-  for (let f = 0.08; f <= 0.52; f += 0.04) {
-    const b = scanBand(f, f + 0.04);
-    if (b.span / Math.max(0.25, midBand.span) >= 0.82) {
-      eaveFrac = f;
-      break;
-    }
-  }
-  const roofHeightPx = boxH * eaveFrac;
-  const slopeDeg = Math.round(Math.atan2(roofHeightPx, (boxW * midBand.span) * 0.5) * (180 / Math.PI));
-  const peakOffset = Math.abs(topBand.centerNorm - 0.5);
+  const avgSlopeDeg = totalDiagEnergy > 0 ? Math.round(weightedSlopeDeg / totalDiagEnergy) : 0;
+  const minSide = Math.min(diagPosEnergy, diagNegEnergy);
+  const maxSide = Math.max(diagPosEnergy, diagNegEnergy);
+  const sideBalance = maxSide > 0 ? minSide / maxSide : 0; // 1 = 左右對稱雙坡，0 = 純單坡
+  const diagVsFlat = totalDiagEnergy / Math.max(1, horizTopEnergy);
 
   let roofType = 'gable';
-  let roofReason = `頂部呈三角形收斂（估計坡度約 ${slopeDeg}°），自動判別為經典雙坡斜頂`;
+  let roofReason = `偵測到清晰雙向斜坡屋頂線條（平均坡度約 ${avgSlopeDeg || 38}°），自動判別為經典雙坡斜頂`;
 
-  if (topRatio >= 0.78 && upperRatio >= 0.84) {
+  // 嚴謹分類邏輯：只有「頂部水平線能量遠大於斜坡能量、幾乎無對角屋頂線」才判為平屋頂！
+  if (diagVsFlat < 0.75 && topRatio >= 0.76) {
     roofType = 'flat';
-    roofReason = `頂部輪廓寬度達主體 ${Math.round(topRatio * 100)}%，呈水平直線，自動判別為現代平屋頂`;
-  } else if (peakOffset >= 0.22 && topRatio < 0.58) {
+    roofReason = `頂部以水平邊緣為主（斜坡線比例極低、頂寬比 ${Math.round(topRatio * 100)}%），自動判別為現代平屋頂`;
+  } else if (totalDiagEnergy > 0 && sideBalance < 0.34 && diagVsFlat >= 0.9) {
     roofType = 'shed';
-    roofReason = `屋頂最高點明顯偏向單側（偏心 ${Math.round(peakOffset * 100)}%），自動判別為現代單坡斜頂`;
-  } else if (slopeDeg >= 48 || (eaveFrac >= 0.36 && aspect >= 1.15 && topRatio < 0.36)) {
+    roofReason = `偵測到明顯單向斜坡邊緣（單側斜坡主導、坡度約 ${avgSlopeDeg}°），自動判別為現代單坡斜頂`;
+  } else if (
+    (avgSlopeDeg >= 52 && steepDiagEnergy > gentleDiagEnergy * 1.15) ||
+    (aspect >= 1.22 && avgSlopeDeg >= 46 && topRatio < 0.38)
+  ) {
     roofType = 'steep';
-    roofReason = `屋頂坡度陡峭（約 ${slopeDeg}°）且塔頂尖收，自動判別為高聳尖塔斜頂`;
-  } else if (topRatio >= 0.32 && topRatio < 0.65 && upperRatio >= 0.62 && slopeDeg < 34) {
+    roofReason = `偵測到陡峭雙側尖塔斜坡（平均坡度約 ${avgSlopeDeg}°），自動判別為高聳尖塔斜頂`;
+  } else if (avgSlopeDeg > 0 && avgSlopeDeg <= 27 && topRatio >= 0.34 && topRatio <= 0.68) {
     roofType = 'pyramid';
-    roofReason = `屋頂呈四面緩坡收斂（坡度約 ${slopeDeg}°），自動判別為四坡金字塔頂`;
+    roofReason = `偵測到四面緩坡收斂（平均坡度約 ${avgSlopeDeg}°），自動判別為四坡金字塔頂`;
   }
 
-  // 2. 檢查左右對稱性
+  // 4. 檢查左右對稱性
   const midX = Math.floor((minX + maxX) / 2);
   let leftMass = 0, rightMass = 0;
   for (let y = minY; y <= maxY; y++) {
@@ -322,9 +401,9 @@ function analyzeImageLocally(img) {
     }
   }
   const symDiff = Math.abs(leftMass - rightMass) / Math.max(1, leftMass + rightMass);
-  const symmetry = symDiff > 0.16 ? 'asymmetric' : 'symmetric';
+  const symmetry = symDiff > 0.18 ? 'asymmetric' : 'symmetric';
 
-  // 3. 檢查下半部中段邊緣密度 -> 推估門窗開孔率
+  // 5. 檢查下半部中段邊緣密度 -> 推估門窗開孔率
   let lowerInteriorEdges = 0;
   let lowerInteriorPixels = 0;
   for (let y = Math.floor(minY + boxH * 0.48); y < Math.floor(minY + boxH * 0.90); y++) {
@@ -336,12 +415,11 @@ function analyzeImageLocally(img) {
   const interiorDensity = lowerInteriorEdges / Math.max(1, lowerInteriorPixels);
   const openingRatio = interiorDensity > 0.34 ? 40 : (interiorDensity > 0.22 ? 30 : 20);
 
-  // 4. 換算為符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空之實體尺度
-  const rawW = aspect > 1.35 ? 9 : 12;
-  const width = Math.round(rawW / 1.5) * 1.5;
+  // 6. 換算為符合 寬 ≤ 12 cm、深 ≤ 15 cm、總高 ≤ 30 cm 之安全尺度
+  const width = aspect > 1.35 ? 9 : 12;
   const depth = aspect > 1.35 ? 10.5 : 15;
-  const roofAllowance = roofType === 'flat' ? 0.92 : (roofType === 'steep' ? 0.62 : 0.72);
-  const rawWallH = Math.min(20, Math.max(8, Math.round(width * aspect * roofAllowance)));
+  const roofAllowance = roofType === 'flat' ? 0.90 : (roofType === 'steep' ? 0.62 : 0.72);
+  const rawWallH = Math.min(20, Math.max(8, Math.round(width * Math.min(1.6, Math.max(0.85, aspect)) * roofAllowance)));
 
   const roofName = ROOF_TYPE_META[roofType]?.short || roofType;
 
@@ -372,7 +450,7 @@ function analyzeImageLocally(img) {
         basePlinth: false
       }
     },
-    aiNote: `【內建智慧視覺分析】${roofReason}（已自動為您選取「${roofName}」，亦可於右側手動更改）。偵測輪廓高寬比約 ${aspect.toFixed(2)}，已自動對齊 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空，主牆與山形山牆計入磚數、屋頂大平面不計磚。`
+    aiNote: `【內建智慧視覺分析】${roofReason}（已自動選取「${roofName}」，亦可於右側手動更改）。已自動對齊寬 ≤ 12 cm、深 ≤ 15 cm 與 19.5×19.5×30 cm 裝箱及左右 3 cm 夾具淨空；主牆與山形牆面計入磚數，屋頂大平面不計磚。`
   };
 }
 
@@ -393,8 +471,8 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
 請仔細觀看學生上傳的薑餅屋手繪稿或照片，判斷其結構特徵並回傳嚴格的 JSON 格式（不要加 markdown 圍欄）：
 {
   "title": "幫這棟作品取一個有創意的簡短中文名稱（10字內）",
-  "width": 數字(6到13.5之間的1.5倍數，建築正面寬度公分，須留左右3cm夾具淨空),
-  "depth": 數字(9到18之間的1.5倍數，建築深度公分),
+  "width": 數字(6到12之間的1.5倍數，建築正面寬度公分，最高12cm以保留左右3cm夾具淨空),
+  "depth": 數字(6到15之間的1.5倍數，建築深度公分，最高15cm),
   "wallHeight": 整數(7到21之間，不含屋頂的牆體高度公分，確保含屋頂≤30cm),
   "roofType": "gable" 或 "steep" 或 "shed" 或 "flat" 或 "pyramid"（請精準判別圖中的屋頂形式）,
   "roofReason": "用15字內簡短說明為何判別為此屋頂形式",
@@ -445,8 +523,8 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
 
   return {
     title: String(parsed.title || 'AI 辨識薑餅屋').slice(0, 18),
-    width: Math.round(clampNum(parsed.width, 6, 16.5, 12) / 1.5) * 1.5,
-    depth: Math.round(clampNum(parsed.depth, 9, 19.5, 15) / 1.5) * 1.5,
+    width: Math.round(clampNum(parsed.width, 6, 12, 12) / 1.5) * 1.5,
+    depth: Math.round(clampNum(parsed.depth, 6, 15, 15) / 1.5) * 1.5,
     wallHeight: Math.round(clampNum(parsed.wallHeight, 6, 24, 11)),
     roofType: validRoofs.includes(parsed.roofType) ? parsed.roofType : 'gable',
     roofReason: String(parsed.roofReason || '依圖稿屋頂輪廓自動判別'),

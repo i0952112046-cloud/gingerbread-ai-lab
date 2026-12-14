@@ -181,7 +181,7 @@ export function analyzeSeismicStructure(design, layout) {
       actionLabel: '前後角增設扶壁柱',
       patch: (d) => ({
         ...d,
-        depth: Math.min(d.depth, 16.5),
+        depth: Math.min(d.depth, 15),
         reinforcements: { ...d.reinforcements, buttresses: true }
       })
     });
@@ -201,7 +201,7 @@ export function analyzeSeismicStructure(design, layout) {
         ...d,
         wallHeight: Math.min(d.wallHeight, 12),
         width: Math.min(12, Math.max(d.width, 12)),
-        depth: Math.min(16.5, Math.max(d.depth, 15))
+        depth: Math.min(15, Math.max(d.depth, 15))
       })
     });
   }
@@ -283,7 +283,7 @@ export function analyzeSeismicStructure(design, layout) {
       patch: (d) => ({
         ...d,
         width: Math.min(d.width, 12),
-        depth: Math.min(d.depth, 16.5),
+        depth: Math.min(d.depth, 15),
         reinforcements: { ...d.reinforcements, basePlinth: true }
       })
     });

@@ -126,7 +126,7 @@ function syncStudentInfoUI() {
 function autoFitDesignToCompliance() {
   const d = structuredClone(state.design);
   d.width = Math.min(d.width, 12);
-  d.depth = Math.min(d.depth, d.reinforcements?.buttresses ? 14.5 : 17.5);
+  d.depth = Math.min(d.depth, d.reinforcements?.buttresses ? 13.5 : 15);
   const maxWallH = d.roofType === 'steep' ? 19 : 22;
   d.wallHeight = Math.min(d.wallHeight, maxWallH);
   state.design = d;
