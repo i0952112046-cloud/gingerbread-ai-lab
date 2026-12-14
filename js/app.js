@@ -1174,9 +1174,10 @@ function bindEvents() {
           }
           const tag = buildFileTag(item);
           if (downloadOnly) {
+            const ext = fullUrl.startsWith('data:image/jpeg') ? 'jpg' : 'png';
             const a = document.createElement('a');
             a.href = fullUrl;
-            a.download = `三分力學七分甜_${tag}_抗震報告.png`;
+            a.download = `三分力學七分甜_${tag}_抗震報告.${ext}`;
             a.click();
             showToast(`⬇️ 已下載「${item.teamName}」的抗震認證報告！`);
             return;
@@ -1358,9 +1359,10 @@ function bindEvents() {
   $('downloadReportBtn').addEventListener('click', () => {
     if (!state.latestReportDataUrl) return;
     const tag = state.latestReportFileTag || buildFileTag(state.studentInfo);
+    const ext = state.latestReportDataUrl.startsWith('data:image/jpeg') ? 'jpg' : 'png';
     const a = document.createElement('a');
     a.href = state.latestReportDataUrl;
-    a.download = `三分力學七分甜_${tag}_抗震報告.png`;
+    a.download = `三分力學七分甜_${tag}_抗震報告.${ext}`;
     a.click();
     showToast('報告圖卡已開始下載！');
   });
