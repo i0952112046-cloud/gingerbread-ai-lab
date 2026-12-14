@@ -294,56 +294,64 @@ function analyzeImageLocally(img) {
   const boxH = maxY - minY;
   const aspect = boxH / Math.max(1, boxW);
 
-  // 3. 核心屋頂型式分類器：上半部（0% ~ 55%）強邊緣「線段方向角度直方圖」
-  // edgeAngle = 邊緣切線方向（垂直於梯度方向），折疊至 [0°, 180°)
-  //   0° / 180° = 水平線 (平屋頂 —)
-  //   18° ~ 72° = 往右下或左上傾斜 (\)
-  //  108° ~ 162° = 往右上或左下傾斜 (/)
-  //   78° ~ 102° = 垂直牆柱線 (|)
-  let diagPosEnergy = 0;  // "/" 斜坡能量
-  let diagNegEnergy = 0;  // "\" 斜坡能量
-  let steepDiagEnergy = 0; // 陡峭斜坡 (>= 50°)
-  let gentleDiagEnergy = 0; // 溫和斜坡 (18° ~ 49°)
-  let horizTopEnergy = 0; // 頂部水平平頂線能量 (限前 26% 高度)
+  // 3. 核心屋頂與造型分類器：同時分析上半部 (2%~54%) 與下半部 (54%~88%) 強邊緣方向！
+  //   - A字形三角屋 (aframe)：上下半部皆呈現強烈的雙向陡斜坡 (50°~78°)，且下半部幾乎沒有垂直側牆！
+  //   - 雙坡/尖塔斜頂 (gable/steep)：上半部有雙向斜坡，下半部為垂直側牆
+  //   - 現代平屋頂 (flat)：頂部幾乎無斜坡，以水平線為主
+  let diagPosEnergy = 0;
+  let diagNegEnergy = 0;
+  let steepDiagEnergy = 0;
+  let gentleDiagEnergy = 0;
+  let horizTopEnergy = 0;
   let weightedSlopeDeg = 0;
   let totalDiagEnergy = 0;
 
-  const roiX0 = Math.floor(minX + boxW * 0.08);
-  const roiX1 = Math.ceil(maxX - boxW * 0.08);
+  let lowerDiagPos = 0;
+  let lowerDiagNeg = 0;
+  let lowerVertEnergy = 0;
+
+  const roiX0 = Math.floor(minX + boxW * 0.06);
+  const roiX1 = Math.ceil(maxX - boxW * 0.06);
   const roiY0 = Math.floor(minY + boxH * 0.02);
   const roiY1 = Math.ceil(minY + boxH * 0.54);
+  const lowerY1 = Math.ceil(minY + boxH * 0.88);
   const topFlatY1 = Math.ceil(minY + boxH * 0.26);
 
-  for (let y = roiY0; y <= roiY1; y++) {
+  for (let y = roiY0; y <= lowerY1; y++) {
     for (let x = roiX0; x <= roiX1; x++) {
       const i = y * w + x;
       const mag = magArr[i];
       if (mag < strongThresh) continue;
 
-      // 切線方向（度）：垂直於梯度 (gx, gy) -> (-gy, gx)
       let deg = Math.atan2(gxArr[i], -gyArr[i]) * (180 / Math.PI);
       if (deg < 0) deg += 180;
       if (deg >= 180) deg -= 180;
 
-      // 與水平線夾角 slope (0°=水平, 90°=垂直)
       const slope = deg <= 90 ? deg : (180 - deg);
 
-      if (slope <= 13) {
-        if (y <= topFlatY1) horizTopEnergy += mag;
-      } else if (slope >= 18 && slope <= 74) {
-        // 真正的斜屋頂邊緣！
-        if (deg < 90) diagNegEnergy += mag;
-        else diagPosEnergy += mag;
-
-        totalDiagEnergy += mag;
-        weightedSlopeDeg += slope * mag;
-        if (slope >= 50) steepDiagEnergy += mag;
-        else gentleDiagEnergy += mag;
+      if (y <= roiY1) {
+        if (slope <= 13) {
+          if (y <= topFlatY1) horizTopEnergy += mag;
+        } else if (slope >= 18 && slope <= 77) {
+          if (deg < 90) diagNegEnergy += mag;
+          else diagPosEnergy += mag;
+          totalDiagEnergy += mag;
+          weightedSlopeDeg += slope * mag;
+          if (slope >= 50) steepDiagEnergy += mag;
+          else gentleDiagEnergy += mag;
+        }
+      } else {
+        // 下半部 (54%~88%)：區分「垂直牆身 (78°~90°)」vs「A字形一路落地的斜屋頂 (50°~77°)」
+        if (slope >= 78) {
+          lowerVertEnergy += mag;
+        } else if (slope >= 50 && slope <= 77) {
+          if (deg < 90) lowerDiagNeg += mag;
+          else lowerDiagPos += mag;
+        }
       }
     }
   }
 
-  // 輔助判斷：頂部 10% 輪廓是否呈平直寬頂（僅在無明顯斜坡時作為平屋頂確認）
   const scanSpan = (y0f, y1f) => {
     const y0 = Math.floor(minY + boxH * y0f);
     const y1 = Math.floor(minY + boxH * y1f);
@@ -365,16 +373,28 @@ function analyzeImageLocally(img) {
   const avgSlopeDeg = totalDiagEnergy > 0 ? Math.round(weightedSlopeDeg / totalDiagEnergy) : 0;
   const minSide = Math.min(diagPosEnergy, diagNegEnergy);
   const maxSide = Math.max(diagPosEnergy, diagNegEnergy);
-  const sideBalance = maxSide > 0 ? minSide / maxSide : 0; // 1 = 左右對稱雙坡，0 = 純單坡
+  const sideBalance = maxSide > 0 ? minSide / maxSide : 0;
   const diagVsFlat = totalDiagEnergy / Math.max(1, horizTopEnergy);
+
+  const lowerDiagTotal = lowerDiagPos + lowerDiagNeg;
+  const lowerMin = Math.min(lowerDiagPos, lowerDiagNeg);
+  const lowerMax = Math.max(lowerDiagPos, lowerDiagNeg);
+  const lowerDiagBalance = lowerMax > 0 ? lowerMin / lowerMax : 0;
+  const isAFrameShape =
+    avgSlopeDeg >= 46 &&
+    sideBalance >= 0.32 &&
+    lowerDiagBalance >= 0.25 &&
+    lowerDiagTotal > lowerVertEnergy * 0.65;
 
   let roofType = 'gable';
   let roofReason = `偵測到清晰雙向斜坡屋頂線條（平均坡度約 ${avgSlopeDeg || 38}°），自動判別為經典雙坡斜頂`;
 
-  // 嚴謹分類邏輯：只有「頂部水平線能量遠大於斜坡能量、幾乎無對角屋頂線」才判為平屋頂！
   if (diagVsFlat < 0.75 && topRatio >= 0.76) {
     roofType = 'flat';
     roofReason = `頂部以水平邊緣為主（斜坡線比例極低、頂寬比 ${Math.round(topRatio * 100)}%），自動判別為現代平屋頂`;
+  } else if (isAFrameShape) {
+    roofType = 'aframe';
+    roofReason = `偵測到上下貫穿落地的雙側陡斜坡（平均坡度約 ${avgSlopeDeg}°、無垂直側牆），自動判別為 A字形落地三角屋`;
   } else if (totalDiagEnergy > 0 && sideBalance < 0.34 && diagVsFlat >= 0.9) {
     roofType = 'shed';
     roofReason = `偵測到明顯單向斜坡邊緣（單側斜坡主導、坡度約 ${avgSlopeDeg}°），自動判別為現代單坡斜頂`;
@@ -417,9 +437,11 @@ function analyzeImageLocally(img) {
 
   // 6. 換算為符合 寬 ≤ 12 cm、深 ≤ 15 cm、總高 ≤ 30 cm 之安全尺度
   const width = aspect > 1.35 ? 9 : 12;
-  const depth = aspect > 1.35 ? 10.5 : 15;
-  const roofAllowance = roofType === 'flat' ? 0.90 : (roofType === 'steep' ? 0.62 : 0.72);
-  const rawWallH = Math.min(20, Math.max(8, Math.round(width * Math.min(1.6, Math.max(0.85, aspect)) * roofAllowance)));
+  const depth = roofType === 'aframe' ? 12 : (aspect > 1.35 ? 10.5 : 15);
+  const roofAllowance = roofType === 'aframe' ? 1.05 : (roofType === 'flat' ? 0.90 : (roofType === 'steep' ? 0.62 : 0.72));
+  const rawWallH = roofType === 'aframe'
+    ? Math.min(18, Math.max(11, Math.round(width * Math.min(1.4, Math.max(0.95, aspect)))))
+    : Math.min(20, Math.max(8, Math.round(width * Math.min(1.6, Math.max(0.85, aspect)) * roofAllowance)));
 
   const roofName = ROOF_TYPE_META[roofType]?.short || roofType;
 
@@ -474,7 +496,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
   "width": 數字(6到12之間的1.5倍數，建築正面寬度公分，最高12cm以保留左右3cm夾具淨空),
   "depth": 數字(6到15之間的1.5倍數，建築深度公分，最高15cm),
   "wallHeight": 整數(7到21之間，不含屋頂的牆體高度公分，確保含屋頂≤30cm),
-  "roofType": "gable" 或 "steep" 或 "shed" 或 "flat" 或 "pyramid"（請精準判別圖中的屋頂形式）,
+  "roofType": "gable" 或 "aframe"(A字形斜屋頂一路落地無垂直側牆) 或 "steep" 或 "shed" 或 "flat" 或 "pyramid"（請精準判別圖中的屋頂與建築形式）,
   "roofReason": "用15字內簡短說明為何判別為此屋頂形式",
   "roofWeight": "light" 或 "medium" 或 "heavy"（依屋頂造型與裝飾估計學生自製屋頂的重量感）,
   "bondType": "running"(若有畫錯縫砌磚) 或 "stack"(若看起來直疊或未畫錯縫),
@@ -519,7 +541,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   };
 
-  const validRoofs = ['gable', 'steep', 'shed', 'flat', 'pyramid'];
+  const validRoofs = ['gable', 'aframe', 'steep', 'shed', 'flat', 'pyramid'];
 
   return {
     title: String(parsed.title || 'AI 辨識薑餅屋').slice(0, 18),

@@ -30,6 +30,7 @@ export function getRoofHeight(design) {
   const span = Math.min(design.width, design.depth);
   switch (design.roofType) {
     case 'flat': return 1.1;
+    case 'aframe': return Math.max(9, Math.min(24, Number(design.wallHeight) || 12));
     case 'shed': return Math.round(span * 0.36 * 10) / 10;
     case 'steep': return Math.round(span * 0.72 * 10) / 10;
     case 'pyramid': return Math.round(span * 0.52 * 10) / 10;
@@ -54,9 +55,10 @@ export function generateBrickLayout(design) {
   const T_b = orient.wallThick;     // 1.5 cm (flat) or 1.0 cm (edge)
   const H_b = orient.courseHeight;  // 1.0 cm (flat) or 1.5 cm (edge)
 
-  const courses = Math.max(4, Math.round(H / H_b));
-  const actualWallH = courses * H_b;
-  const roofH = getRoofHeight(design);
+  const isAFrame = design.roofType === 'aframe';
+  const courses = isAFrame ? 1 : Math.max(4, Math.round(H / H_b));
+  const actualWallH = isAFrame ? H_b : (courses * H_b);
+  const roofH = isAFrame ? Math.max(8, H - H_b) : getRoofHeight(design);
   const totalHeight = actualWallH + roofH;
 
   const bricks = [];
@@ -75,27 +77,32 @@ export function generateBrickLayout(design) {
     else counts.reinforcement++;
   };
 
-  // --- 門與窗戶開孔區間計算 ---
+  // --- 門與窗戶開孔區間計算（確保左右永遠保留實體磚柱，不會變成扁平長縫！）---
   const openFrac = Math.min(0.58, Math.max(0.10, (design.openingRatio || 25) / 100));
-  const doorW = Math.min(W * 0.36, Math.max(2.4, W * openFrac * 0.52));
-  const doorH = Math.min(actualWallH * 0.62, Math.max(4.5, actualWallH * 0.48));
-  const doorCenterX = design.symmetry === 'asymmetric' ? W * 0.18 : 0;
+  const maxSafeDoorW = Math.max(2.4, W - T_b * 2 - 2.6);
+  const doorW = Math.min(maxSafeDoorW, Math.min(3.8, Math.max(2.4, W * openFrac * 0.78)));
+  const doorH = isAFrame
+    ? Math.min(totalHeight * 0.34, Math.max(3.2, totalHeight * 0.28))
+    : Math.min(actualWallH - H_b * 1.4, Math.max(3.6, actualWallH * 0.52));
+  const doorCenterX = design.symmetry === 'asymmetric' ? Math.min(W * 0.16, maxSafeDoorW * 0.35) : 0;
 
   const hasWindows = openFrac >= 0.20;
-  const winW = Math.max(1.6, W * openFrac * 0.28);
-  const winMinY = Math.max(2.0, actualWallH * 0.28);
-  const winMaxY = Math.min(actualWallH - H_b * 1.4, winMinY + Math.max(2.4, actualWallH * 0.34));
+  const winW = Math.min(2.6, Math.max(1.6, W * openFrac * 0.30));
+  const winMinY = Math.max(2.2, actualWallH * 0.32);
+  const winMaxY = Math.min(actualWallH - H_b * 1.3, winMinY + Math.max(2.2, actualWallH * 0.32));
 
   const isOpeningOnFront = (xCenter, yBottom) => {
     const yMid = yBottom + H_b * 0.5;
     if (yMid < doorH && Math.abs(xCenter - doorCenterX) < doorW * 0.5) return true;
-    if (hasWindows && yMid >= winMinY && yMid <= winMaxY) {
+    if (!isAFrame && hasWindows && yMid >= winMinY && yMid <= winMaxY) {
       if (design.symmetry === 'asymmetric') {
-        const leftWinX = -W * 0.22;
-        if (Math.abs(xCenter - leftWinX) < winW * 0.6) return true;
-      } else {
-        const offset = Math.max(doorW * 0.5 + winW * 0.62, W * 0.29);
-        if (Math.abs(Math.abs(xCenter) - offset) < winW * 0.48) return true;
+        const leftWinX = -W * 0.24;
+        if (Math.abs(xCenter - leftWinX) < winW * 0.55) return true;
+      } else if (W >= 10.5) {
+        const offset = Math.max(doorW * 0.5 + winW * 0.65, W * 0.32);
+        if (offset + winW * 0.5 < W / 2 - T_b * 0.9 && Math.abs(Math.abs(xCenter) - offset) < winW * 0.45) {
+          return true;
+        }
       }
     }
     return false;
@@ -233,27 +240,37 @@ export function generateBrickLayout(design) {
   const overhangZ = 0.65;
   let gableCoursesCount = 0;
 
-  if (design.roofType === 'gable' || design.roofType === 'steep' || design.roofType === 'shed') {
+  if (design.roofType === 'gable' || design.roofType === 'steep' || design.roofType === 'shed' || isAFrame) {
     gableCoursesCount = Math.max(2, Math.floor(roofH / H_b));
     const isShed = design.roofType === 'shed';
     for (let gc = 0; gc < gableCoursesCount; gc++) {
       const frac = 1 - (gc + 0.5) / gableCoursesCount;
-      const spanW = Math.max(1.6, (W - 0.5) * frac);
+      // A字形屋從最底層平緩收斂至屋脊，保留約 2cm 頂部寬度
+      const spanW = isAFrame
+        ? Math.max(2.0, W * (0.18 + 0.82 * frac))
+        : Math.max(1.6, (W - 0.5) * frac);
       const count = Math.max(1, Math.round(spanW / L_b));
       const bW = spanW / count;
+      const yAbs = actualWallH + gc * H_b;
       const yCenter = roofYBase + gc * H_b + H_b / 2;
-      // 單坡斜頂靠左高右低對齊，雙坡置中對齊
       const startX = isShed ? (-W / 2 + 0.25) : (-spanW / 2);
 
       for (let i = 0; i < count; i++) {
         const x = startX + bW * (i + 0.5);
-        pushBrick({
-          x, y: yCenter, z: D / 2 - T_b / 2,
-          sx: bW - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
-          rx: 0, ry: 0, rz: 0,
-          part: 'gable', side: 'front', course: courses + gc,
-          zone: 'roof_junction'
-        });
+        // A字形屋正面保留底部小拱門與中上層閣樓小窗！
+        const skipAFrameFront = isAFrame && (
+          (yAbs + H_b * 0.5 < doorH && Math.abs(x - doorCenterX) < doorW * 0.5) ||
+          (hasWindows && yAbs >= totalHeight * 0.46 && yAbs <= totalHeight * 0.64 && Math.abs(x) < 1.15)
+        );
+        if (!skipAFrameFront) {
+          pushBrick({
+            x, y: yCenter, z: D / 2 - T_b / 2,
+            sx: bW - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
+            rx: 0, ry: 0, rz: 0,
+            part: 'gable', side: 'front', course: courses + gc,
+            zone: isAFrame && yAbs < doorH ? 'ground_openings' : 'roof_junction'
+          });
+        }
         pushBrick({
           x, y: yCenter, z: -D / 2 + T_b / 2,
           sx: bW - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,

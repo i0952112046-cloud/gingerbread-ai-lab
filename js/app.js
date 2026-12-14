@@ -410,6 +410,11 @@ function init3DIfNeeded() {
 // ==========================================================================
 async function processImageDataUrl(dataUrl, presetOverride = null) {
   state.uploadedDataUrl = dataUrl;
+  const pip = $('refPhotoPip');
+  if (pip) {
+    $('refPhotoPipImg').src = dataUrl;
+    pip.style.display = 'block';
+  }
   $('uploadPreviewWrap').classList.add('has-image');
   $('reanalyzeBtn').disabled = false;
   $('visionBadge').textContent = 'AI 辨識分析中...';

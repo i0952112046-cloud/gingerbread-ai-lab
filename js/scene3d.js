@@ -446,6 +446,36 @@ export class Gingerbread3DEngine {
       const icing = new THREE.Mesh(new THREE.BoxGeometry(W + 0.7, 0.2, D + 0.7), frostMat);
       icing.position.set(0, roofY + 0.76, 0);
       this.slabGroup.add(icing);
+    } else if (design.roofType === 'aframe') {
+      // A字形落地三角屋：兩片大型自製薑餅屋頂直接從屋脊一路落地到底板！
+      const baseY = layout.metrics.baseOffsetY;
+      const fullH = layout.metrics.actualWallH + roofH;
+      const topHalfW = 0.85;
+      const botHalfW = W / 2 + ox;
+      const dx = botHalfW - topHalfW;
+      const slopeLen = Math.hypot(dx, fullH) + 0.4;
+      const angle = Math.atan2(fullH, dx);
+
+      for (const dir of [-1, 1]) {
+        const midX = dir * ((botHalfW + topHalfW) / 2);
+        const midY = baseY + fullH / 2 + 0.1;
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.55, D + oz * 2), slabMat);
+        panel.position.set(midX, midY, 0);
+        panel.rotation.z = dir * (-angle);
+        panel.castShadow = true;
+        this.slabGroup.add(panel);
+
+        // 屋頂面厚糖霜雪條裝飾（呼應經典 A 字薑餅屋！）
+        const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, D + oz * 2 + 0.12), frostMat);
+        frost.position.set(midX + dir * 0.25, midY + 0.14, 0);
+        frost.rotation.z = dir * (-angle);
+        this.slabGroup.add(frost);
+      }
+
+      // 頂部平圓屋脊糖霜蓋條
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(topHalfW * 2 + 0.6, 0.48, D + oz * 2 + 0.15), frostMat);
+      cap.position.set(0, baseY + fullH + 0.25, 0);
+      this.slabGroup.add(cap);
     } else if (design.roofType === 'shed') {
       // 現代單坡斜頂大平面（左高右低，學生自製不計磚）
       const fullSpan = W + ox * 2;
@@ -503,8 +533,8 @@ export class Gingerbread3DEngine {
       this.icingGroup.add(strip);
     }
 
-    if (design.roofType === 'gable' || design.roofType === 'steep') {
-      const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, D + 1.4, 10), icingMat);
+    if (design.roofType === 'gable' || design.roofType === 'steep' || design.roofType === 'aframe') {
+      const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, D + 1.4, 10), icingMat);
       ridge.rotation.x = Math.PI / 2;
       ridge.position.set(0, yBase + wallH + roofH + 0.55, 0);
       this.icingGroup.add(ridge);

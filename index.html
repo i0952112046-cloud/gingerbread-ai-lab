@@ -280,6 +280,7 @@
                   </label>
                   <select id="selectRoofType">
                     <option value="gable">經典雙坡斜頂 (Gable)</option>
+                    <option value="aframe">A字形落地三角屋 (A-Frame)</option>
                     <option value="steep">高聳尖塔斜頂 (Steep)</option>
                     <option value="shed">現代單坡斜頂 (Shed)</option>
                     <option value="flat">現代平屋頂 (Flat)</option>
@@ -350,8 +351,13 @@
                   </div>
                 </div>
                 <div class="viewport-hud-bottom">
-                  <span id="hudDimText" class="hud-pill">W15 × D12 × H12 cm</span>
+                  <span id="hudDimText" class="hud-pill">W12 × D15 × H10 cm</span>
                   <span id="hudCenterText" class="hud-pill">重心高度 -- cm</span>
+                </div>
+                <!-- 原圖對照懸浮預覽卡（方便與 3D 模型並排檢視） -->
+                <div id="refPhotoPip" style="display:none; position:absolute; right:10px; bottom:44px; width:108px; border-radius:10px; overflow:hidden; border:2px solid rgba(255,213,138,0.85); box-shadow:0 6px 16px rgba(0,0,0,0.45); background:#132130; pointer-events:none;">
+                  <div style="font-size:0.64rem; font-weight:800; color:#FFD58A; background:rgba(15,26,38,0.88); padding:2px 6px; text-align:center;">原圖對照</div>
+                  <img id="refPhotoPipImg" alt="原圖對照" style="width:100%; height:78px; object-fit:cover; display:block;" />
                 </div>
               </div>
             </div>

@@ -64,10 +64,17 @@ export function analyzeSeismicStructure(design, layout) {
   if (rf.shearWall) sSym = clamp(sSym + 28, 0, 100);
   if (rf.buttresses) sSym = clamp(sSym + 12, 0, 100);
 
-  // 6. 學生自製屋頂負重與側向支撐
+  // 6. 學生自製屋頂負重與側向支撐（A字形三角屋具天然三角桁架低重心優勢，抗傾倒佳！）
   let sRoof = roofWeight === 'light' ? 92 : (roofWeight === 'heavy' ? 50 : 72);
-  if (design.roofType === 'steep') sRoof -= 12;
-  else if (design.roofType === 'flat') sRoof += 6;
+  if (design.roofType === 'aframe') {
+    sAspect = clamp(sAspect + 14, 0, 100);
+    sCog = clamp(sCog + 12, 0, 100);
+    sRoof += 8;
+  } else if (design.roofType === 'steep') {
+    sRoof -= 12;
+  } else if (design.roofType === 'flat') {
+    sRoof += 6;
+  }
   if (rf.shearWall) sRoof = clamp(sRoof + 12, 0, 100);
   if (rf.buttresses) sRoof = clamp(sRoof + 8, 0, 100);
   sRoof = clamp(sRoof, 24, 100);
