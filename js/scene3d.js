@@ -446,6 +446,21 @@ export class Gingerbread3DEngine {
       const icing = new THREE.Mesh(new THREE.BoxGeometry(W + 0.7, 0.2, D + 0.7), frostMat);
       icing.position.set(0, roofY + 0.76, 0);
       this.slabGroup.add(icing);
+    } else if (design.roofType === 'shed') {
+      // 現代單坡斜頂大平面（左高右低，學生自製不計磚）
+      const fullSpan = W + ox * 2;
+      const slopeLen = Math.hypot(fullSpan, roofH) + 0.25;
+      const angle = Math.atan2(roofH, fullSpan);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.55, D + oz * 2), slabMat);
+      panel.position.set(0, roofY + roofH / 2 + 0.32, 0);
+      panel.rotation.z = -angle;
+      panel.castShadow = true;
+      this.slabGroup.add(panel);
+
+      const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, D + oz * 2 + 0.1), frostMat);
+      frost.position.set(0.05, roofY + roofH / 2 + 0.64, 0);
+      frost.rotation.z = -angle;
+      this.slabGroup.add(frost);
     } else if (design.roofType === 'gable' || design.roofType === 'steep') {
       // 山形三角牆已於 brickEngine 逐磚砌築；此處僅建立學生自製的雙坡大平面薑餅屋頂片＋糖霜雪層
       const halfSpan = W / 2 + ox;

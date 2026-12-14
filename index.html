@@ -271,10 +271,14 @@
                   <input id="inputOpening" type="range" min="10" max="55" step="5" value="25" />
                 </div>
                 <div class="field-group">
-                  <label for="selectRoofType">屋頂型式</label>
+                  <label for="selectRoofType">
+                    屋頂型式
+                    <span id="roofAiBadge" class="val-badge" style="font-size:0.72rem; color:var(--safe);">🤖 AI 自動判別</span>
+                  </label>
                   <select id="selectRoofType">
                     <option value="gable">經典雙坡斜頂 (Gable)</option>
                     <option value="steep">高聳尖塔斜頂 (Steep)</option>
+                    <option value="shed">現代單坡斜頂 (Shed)</option>
                     <option value="flat">現代平屋頂 (Flat)</option>
                     <option value="pyramid">四坡金字塔頂 (Pyramid)</option>
                   </select>

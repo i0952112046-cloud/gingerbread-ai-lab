@@ -12,6 +12,14 @@ export const BRICK_SPEC = {
   bufferRatio: 0.10     // 10% 切磚與損耗備料
 };
 
+export const ROOF_TYPE_META = {
+  gable:   { label: '經典雙坡斜頂 (Gable)',   short: '經典雙坡斜頂', hasGable: true },
+  steep:   { label: '高聳尖塔斜頂 (Steep)',   short: '高聳尖塔斜頂', hasGable: true },
+  shed:    { label: '現代單坡斜頂 (Shed)',    short: '現代單坡斜頂', hasGable: true },
+  flat:    { label: '現代平屋頂 (Flat)',      short: '現代平屋頂',   hasGable: false },
+  pyramid: { label: '四坡金字塔頂 (Pyramid)', short: '四坡金字塔頂', hasGable: false }
+};
+
 // 課程規定之實體裝箱與振動台夾具規範（19.5 × 19.5 × 30 cm 裝箱限界）
 export const BOX_CONSTRAINTS = {
   boardWidth: 19.5,     // 底板與裝箱限界寬 X (cm)

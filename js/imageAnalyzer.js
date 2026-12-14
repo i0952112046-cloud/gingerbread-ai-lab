@@ -4,6 +4,8 @@
 // Mode B: Google Gemini Vision API 真實多模態生成式 AI 深度圖稿識別
 // ==========================================================================
 
+import { ROOF_TYPE_META } from './constants.js';
+
 const STORAGE_KEY_API = 'gingerbread_gemini_api_key';
 const STORAGE_KEY_MODEL = 'gingerbread_gemini_model';
 
@@ -182,20 +184,23 @@ export function drawDetectionOverlay(canvas, img, boxInfo, design) {
   ctx.lineTo(bx + bw / 2, by + bh + 8);
   ctx.stroke();
 
-  // 標示偵測尺寸
+  // 標示偵測尺寸與中文屋頂判別名稱
+  const roofLabel = ROOF_TYPE_META[design.roofType]?.short || design.roofType;
+  const tagText = `W:${design.width}cm × H:${design.wallHeight}cm｜${roofLabel}`;
   ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(16, 36, 56, 0.86)';
+  ctx.font = 'bold 12px "JetBrains Mono", "Noto Sans TC", sans-serif';
+  const tagW = Math.min(Math.max(bw - 10, 195), ctx.measureText(tagText).width + 20);
+  ctx.fillStyle = 'rgba(16, 36, 56, 0.88)';
   ctx.beginPath();
-  ctx.roundRect(bx + 6, by + bh - 28, Math.min(bw - 12, 210), 22, 6);
+  ctx.roundRect(bx + 6, by + bh - 28, tagW, 22, 6);
   ctx.fill();
   ctx.fillStyle = '#FFD58A';
-  ctx.font = 'bold 12px "JetBrains Mono", "Noto Sans TC", sans-serif';
-  ctx.fillText(`W:${design.width}cm × H:${design.wallHeight}cm (${design.roofType})`, bx + 12, by + bh - 13);
+  ctx.fillText(tagText, bx + 14, by + bh - 13);
   ctx.restore();
 }
 
 /**
- * Mode A: 內建前端電腦視覺輪廓辨識引擎（不需 API Key，即時分析圖片像素）
+ * Mode A: 內建前端電腦視覺輪廓辨識引擎（多層切面掃描屋頂形狀、斜率與頂點偏心度）
  */
 function analyzeImageLocally(img) {
   const size = 180;
@@ -209,13 +214,11 @@ function analyzeImageLocally(img) {
   const { width: w, height: h } = off;
   const data = ctx.getImageData(0, 0, w, h).data;
 
-  // 轉灰階並計算邊緣強度
   const gray = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) {
     gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
   }
 
-  // 估計紙張/背景基準亮度（取四角）
   const cornerAvg = (gray[0] + gray[w - 1] + gray[(h - 1) * w] + gray[h * w - 1]) / 4;
 
   const edge = new Float32Array(w * h);
@@ -240,7 +243,6 @@ function analyzeImageLocally(img) {
     }
   }
 
-  // 防呆：如果整張照片過於均勻或拍太滿
   if (edgeCount < 40 || maxX - minX < 16 || maxY - minY < 16) {
     minX = Math.round(w * 0.15);
     maxX = Math.round(w * 0.85);
@@ -252,30 +254,61 @@ function analyzeImageLocally(img) {
   const boxH = maxY - minY;
   const aspect = boxH / Math.max(1, boxW);
 
-  // 1. 檢查上半部收斂比例 -> 判斷屋頂型式（平頂 vs 雙坡斜頂 vs 尖塔頂）
-  const scanSpan = (yFracStart, yFracEnd) => {
+  // 1. 多層切面掃描屋頂輪廓（準確分辨 平頂 / 雙坡 / 尖塔 / 單坡 / 四坡金字塔）
+  const scanBand = (yFracStart, yFracEnd) => {
     const y0 = Math.floor(minY + boxH * yFracStart);
     const y1 = Math.floor(minY + boxH * yFracEnd);
-    let lx = maxX, rx = minX;
+    let lx = maxX, rx = minX, sumX = 0, cnt = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = minX; x <= maxX; x++) {
         if (edge[y * w + x]) {
           if (x < lx) lx = x;
           if (x > rx) rx = x;
+          sumX += x;
+          cnt++;
         }
       }
     }
-    return rx > lx ? (rx - lx) / Math.max(1, boxW) : 0.7;
+    const span = rx > lx ? (rx - lx) / Math.max(1, boxW) : 0.7;
+    const centerNorm = cnt > 0 ? ((sumX / cnt) - minX) / Math.max(1, boxW) : 0.5;
+    return { span, centerNorm };
   };
 
-  const topSpan = scanSpan(0.04, 0.22);
-  const midSpan = scanSpan(0.45, 0.72);
-  const taperRatio = topSpan / Math.max(0.2, midSpan);
+  const topBand = scanBand(0.02, 0.12);
+  const upperBand = scanBand(0.14, 0.26);
+  const midBand = scanBand(0.48, 0.75);
+  const topRatio = topBand.span / Math.max(0.25, midBand.span);
+  const upperRatio = upperBand.span / Math.max(0.25, midBand.span);
+
+  // 尋找屋簷位置（寬度首次超過中段 82% 的高度比例）
+  let eaveFrac = 0.34;
+  for (let f = 0.08; f <= 0.52; f += 0.04) {
+    const b = scanBand(f, f + 0.04);
+    if (b.span / Math.max(0.25, midBand.span) >= 0.82) {
+      eaveFrac = f;
+      break;
+    }
+  }
+  const roofHeightPx = boxH * eaveFrac;
+  const slopeDeg = Math.round(Math.atan2(roofHeightPx, (boxW * midBand.span) * 0.5) * (180 / Math.PI));
+  const peakOffset = Math.abs(topBand.centerNorm - 0.5);
 
   let roofType = 'gable';
-  if (taperRatio > 0.82) roofType = 'flat';
-  else if (taperRatio < 0.44 && aspect > 1.08) roofType = 'steep';
-  else if (taperRatio < 0.56) roofType = 'pyramid';
+  let roofReason = `頂部呈三角形收斂（估計坡度約 ${slopeDeg}°），自動判別為經典雙坡斜頂`;
+
+  if (topRatio >= 0.78 && upperRatio >= 0.84) {
+    roofType = 'flat';
+    roofReason = `頂部輪廓寬度達主體 ${Math.round(topRatio * 100)}%，呈水平直線，自動判別為現代平屋頂`;
+  } else if (peakOffset >= 0.22 && topRatio < 0.58) {
+    roofType = 'shed';
+    roofReason = `屋頂最高點明顯偏向單側（偏心 ${Math.round(peakOffset * 100)}%），自動判別為現代單坡斜頂`;
+  } else if (slopeDeg >= 48 || (eaveFrac >= 0.36 && aspect >= 1.15 && topRatio < 0.36)) {
+    roofType = 'steep';
+    roofReason = `屋頂坡度陡峭（約 ${slopeDeg}°）且塔頂尖收，自動判別為高聳尖塔斜頂`;
+  } else if (topRatio >= 0.32 && topRatio < 0.65 && upperRatio >= 0.62 && slopeDeg < 34) {
+    roofType = 'pyramid';
+    roofReason = `屋頂呈四面緩坡收斂（坡度約 ${slopeDeg}°），自動判別為四坡金字塔頂`;
+  }
 
   // 2. 檢查左右對稱性
   const midX = Math.floor((minX + maxX) / 2);
@@ -303,22 +336,19 @@ function analyzeImageLocally(img) {
   const interiorDensity = lowerInteriorEdges / Math.max(1, lowerInteriorPixels);
   const openingRatio = interiorDensity > 0.34 ? 40 : (interiorDensity > 0.22 ? 30 : 20);
 
-  // 4. 換算為符合 20×20×30 cm 外盒與左右 3 cm 夾具淨空之實體尺度 (淨寬 ≤ 12.5 cm、深 ≤ 18 cm、總高 ≤ 30 cm)
+  // 4. 換算為符合 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空之實體尺度
   const rawW = aspect > 1.35 ? 9 : 12;
   const width = Math.round(rawW / 1.5) * 1.5;
   const depth = aspect > 1.35 ? 10.5 : 15;
   const roofAllowance = roofType === 'flat' ? 0.92 : (roofType === 'steep' ? 0.62 : 0.72);
   const rawWallH = Math.min(20, Math.max(8, Math.round(width * aspect * roofAllowance)));
 
-  const roofNameMap = {
-    gable: '經典雙坡斜頂',
-    steep: '高聳尖塔斜頂',
-    flat: '現代平屋頂',
-    pyramid: '四坡金字塔頂'
-  };
+  const roofName = ROOF_TYPE_META[roofType]?.short || roofType;
 
   return {
     source: 'local',
+    detectedRoofType: roofType,
+    roofReason,
     boxInfo: {
       minX: minX / w,
       maxX: maxX / w,
@@ -342,7 +372,7 @@ function analyzeImageLocally(img) {
         basePlinth: false
       }
     },
-    aiNote: `【內建智慧視覺分析】已偵測圖稿輪廓高寬比約 ${aspect.toFixed(2)}，並自動對齊 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空（建議淨寬 ${width} cm、深 ${depth} cm），判斷為「${roofNameMap[roofType]}」與「${symmetry === 'symmetric' ? '左右對稱' : '偏心不對稱'}」立面；主牆與山形山牆計入磚數，屋頂大平面由學生自製不計磚。`
+    aiNote: `【內建智慧視覺分析】${roofReason}（已自動為您選取「${roofName}」，亦可於右側手動更改）。偵測輪廓高寬比約 ${aspect.toFixed(2)}，已自動對齊 19.5×19.5×30 cm 裝箱限界與左右 3 cm 夾具淨空，主牆與山形山牆計入磚數、屋頂大平面不計磚。`
   };
 }
 
@@ -366,7 +396,8 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
   "width": 數字(6到13.5之間的1.5倍數，建築正面寬度公分，須留左右3cm夾具淨空),
   "depth": 數字(9到18之間的1.5倍數，建築深度公分),
   "wallHeight": 整數(7到21之間，不含屋頂的牆體高度公分，確保含屋頂≤30cm),
-  "roofType": "gable" 或 "steep" 或 "flat" 或 "pyramid",
+  "roofType": "gable" 或 "steep" 或 "shed" 或 "flat" 或 "pyramid"（請精準判別圖中的屋頂形式）,
+  "roofReason": "用15字內簡短說明為何判別為此屋頂形式",
   "roofWeight": "light" 或 "medium" 或 "heavy"（依屋頂造型與裝飾估計學生自製屋頂的重量感）,
   "bondType": "running"(若有畫錯縫砌磚) 或 "stack"(若看起來直疊或未畫錯縫),
   "openingRatio": 整數(15到55之間，估計正面門窗開孔寬度百分比),
@@ -410,7 +441,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   };
 
-  const validRoofs = ['gable', 'steep', 'flat', 'pyramid'];
+  const validRoofs = ['gable', 'steep', 'shed', 'flat', 'pyramid'];
 
   return {
     title: String(parsed.title || 'AI 辨識薑餅屋').slice(0, 18),
@@ -418,6 +449,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
     depth: Math.round(clampNum(parsed.depth, 9, 19.5, 15) / 1.5) * 1.5,
     wallHeight: Math.round(clampNum(parsed.wallHeight, 6, 24, 11)),
     roofType: validRoofs.includes(parsed.roofType) ? parsed.roofType : 'gable',
+    roofReason: String(parsed.roofReason || '依圖稿屋頂輪廓自動判別'),
     roofWeight: ['light', 'medium', 'heavy'].includes(parsed.roofWeight) ? parsed.roofWeight : 'medium',
     bondType: parsed.bondType === 'stack' ? 'stack' : 'running',
     openingRatio: Math.round(clampNum(parsed.openingRatio, 10, 55, 25) / 5) * 5,
@@ -453,10 +485,12 @@ export async function analyzeUploadedImage(dataUrl) {
 
   try {
     const geminiParsed = await analyzeWithGeminiAPI(dataUrl, apiKey, model);
-    const { aiNote, ...designFields } = geminiParsed;
+    const { aiNote, roofReason, ...designFields } = geminiParsed;
     return {
       source: 'gemini',
       modeUsed: 'gemini',
+      detectedRoofType: designFields.roofType,
+      roofReason,
       img,
       boxInfo: localResult.boxInfo,
       design: designFields,

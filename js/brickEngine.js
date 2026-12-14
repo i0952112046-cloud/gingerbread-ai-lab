@@ -30,6 +30,7 @@ export function getRoofHeight(design) {
   const span = Math.min(design.width, design.depth);
   switch (design.roofType) {
     case 'flat': return 1.1;
+    case 'shed': return Math.round(span * 0.36 * 10) / 10;
     case 'steep': return Math.round(span * 0.72 * 10) / 10;
     case 'pyramid': return Math.round(span * 0.52 * 10) / 10;
     case 'gable':
@@ -232,17 +233,20 @@ export function generateBrickLayout(design) {
   const overhangZ = 0.65;
   let gableCoursesCount = 0;
 
-  if (design.roofType === 'gable' || design.roofType === 'steep') {
+  if (design.roofType === 'gable' || design.roofType === 'steep' || design.roofType === 'shed') {
     gableCoursesCount = Math.max(2, Math.floor(roofH / H_b));
+    const isShed = design.roofType === 'shed';
     for (let gc = 0; gc < gableCoursesCount; gc++) {
       const frac = 1 - (gc + 0.5) / gableCoursesCount;
       const spanW = Math.max(1.6, (W - 0.5) * frac);
       const count = Math.max(1, Math.round(spanW / L_b));
       const bW = spanW / count;
       const yCenter = roofYBase + gc * H_b + H_b / 2;
+      // 單坡斜頂靠左高右低對齊，雙坡置中對齊
+      const startX = isShed ? (-W / 2 + 0.25) : (-spanW / 2);
 
       for (let i = 0; i < count; i++) {
-        const x = -spanW / 2 + bW * (i + 0.5);
+        const x = startX + bW * (i + 0.5);
         pushBrick({
           x, y: yCenter, z: D / 2 - T_b / 2,
           sx: bW - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,

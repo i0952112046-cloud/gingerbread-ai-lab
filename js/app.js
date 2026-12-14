@@ -3,7 +3,7 @@
 // 整合：學生學程/隊名/姓名/學號、19.5×19.5×30 裝箱限界、山形計磚、ZH-VB60S、即時團隊合照
 // ==========================================================================
 
-import { CWA_INTENSITIES, SAMPLE_PRESETS, VIBRATION_MACHINE, BOX_CONSTRAINTS } from './constants.js';
+import { CWA_INTENSITIES, SAMPLE_PRESETS, VIBRATION_MACHINE, BOX_CONSTRAINTS, ROOF_TYPE_META } from './constants.js';
 import { generateBrickLayout } from './brickEngine.js';
 import { analyzeSeismicStructure, computeMachineAccelG } from './seismicEngine.js';
 import {
@@ -56,6 +56,8 @@ const state = {
   selectedIntensityId: '5+',
   uploadedDataUrl: null,
   groupPhotoDataUrl: null,
+  aiDetectedRoofType: 'gable',
+  roofManuallyChanged: false,
   lastUploadedImg: null,
   lastBoxInfo: { minX: 0.16, maxX: 0.84, minY: 0.14, maxY: 0.88 },
   lastTestResult: null,
@@ -194,6 +196,17 @@ function syncPart1UI() {
   $('valOpening').textContent = `${design.openingRatio}%`;
 
   $('selectRoofType').value = design.roofType;
+  const roofBadge = $('roofAiBadge');
+  if (roofBadge) {
+    const aiLabel = ROOF_TYPE_META[state.aiDetectedRoofType]?.short || state.aiDetectedRoofType;
+    if (state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType) {
+      roofBadge.textContent = `✏️ 手動選擇（原AI：${aiLabel}）`;
+      roofBadge.style.color = 'var(--bp-blue)';
+    } else {
+      roofBadge.textContent = `🤖 AI 自動判別：${aiLabel}`;
+      roofBadge.style.color = 'var(--safe)';
+    }
+  }
   $('selectBondType').value = design.bondType;
   $('selectRoofWeight').value = design.roofWeight || 'medium';
   $('selectSymmetry').value = design.symmetry;
@@ -389,6 +402,8 @@ async function processImageDataUrl(dataUrl, presetOverride = null) {
       state.lastUploadedImg = img;
       state.lastBoxInfo = { minX: 0.21, maxX: 0.79, minY: 0.14, maxY: 0.87 };
       state.design = structuredClone(presetOverride.design);
+      state.aiDetectedRoofType = state.design.roofType;
+      state.roofManuallyChanged = false;
       $('visionBadge').textContent = `課堂範例｜${presetOverride.name}`;
       $('aiInsightText').textContent = presetOverride.aiNote;
       recomputeAndRender({ resetBaseline: true, resetCamera: true });
@@ -400,19 +415,22 @@ async function processImageDataUrl(dataUrl, presetOverride = null) {
     state.lastUploadedImg = result.img;
     state.lastBoxInfo = result.boxInfo;
     state.design = structuredClone(result.design);
+    state.aiDetectedRoofType = result.detectedRoofType || state.design.roofType;
+    state.roofManuallyChanged = false;
 
+    const detectedRoofName = ROOF_TYPE_META[state.aiDetectedRoofType]?.short || state.aiDetectedRoofType;
     if (result.modeUsed === 'gemini') {
-      $('visionBadge').textContent = '✨ Gemini AI 深度辨識完成';
+      $('visionBadge').textContent = `✨ Gemini AI 判別：${detectedRoofName}`;
     } else if (result.modeUsed === 'local_fallback') {
-      $('visionBadge').textContent = '智慧輪廓引擎（API 備援）';
+      $('visionBadge').textContent = `智慧辨識：${detectedRoofName}（API備援）`;
       showToast('Gemini API 呼叫失敗，已自動改用內建引擎完成辨識！', 3800);
     } else {
-      $('visionBadge').textContent = '✓ 內建智慧視覺辨識完成';
+      $('visionBadge').textContent = `✓ AI 自動判別屋頂：${detectedRoofName}`;
     }
 
     $('aiInsightText').textContent = result.aiNote;
     recomputeAndRender({ resetBaseline: true, resetCamera: true });
-    showToast(`辨識完成！預估需 ${state.layout.counts.withBuffer} 塊 3×1.5×1cm 磚頭`);
+    showToast(`AI 已判別屋頂為「${detectedRoofName}」並自動選取！預估需 ${state.layout.counts.withBuffer} 塊磚`);
   } catch (err) {
     console.error(err);
     $('visionBadge').textContent = '辨識發生錯誤';
@@ -806,7 +824,13 @@ function bindEvents() {
       recomputeAndRender();
     });
   };
-  bindSelect('selectRoofType', 'roofType');
+  $('selectRoofType').addEventListener('change', (e) => {
+    state.design.roofType = e.target.value;
+    state.roofManuallyChanged = (e.target.value !== state.aiDetectedRoofType);
+    recomputeAndRender();
+    const label = ROOF_TYPE_META[e.target.value]?.short || e.target.value;
+    showToast(`已手動切換屋頂型式為「${label}」，磚數與 3D 模型已即時更新！`);
+  });
   bindSelect('selectBondType', 'bondType');
   bindSelect('selectRoofWeight', 'roofWeight');
   bindSelect('selectSymmetry', 'symmetry');
