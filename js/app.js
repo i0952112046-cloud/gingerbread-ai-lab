@@ -24,6 +24,7 @@ import {
   saveCourseConfig,
   resetCourseConfig,
   loadSubmissions,
+  loadReportImageFromDB,
   recordStudentSubmission,
   updateSubmissionFeedback,
   deleteSubmission,
@@ -83,6 +84,7 @@ const state = {
   lastBoxInfo: { minX: 0.16, maxX: 0.84, minY: 0.14, maxY: 0.88 },
   lastTestResult: null,
   latestReportDataUrl: null,
+  latestReportFileTag: '',
   seismoHistory: new Array(140).fill(0)
 };
 
@@ -1025,36 +1027,15 @@ function bindEvents() {
     return true;
   };
 
+  const buildFileTag = (info) => {
+    return [info.program, info.teamName || '未填隊名', info.studentName || '未填姓名', info.studentId].filter(Boolean).join('_');
+  };
+
   const submitCurrentWork = async ({ silent = false } = {}) => {
     init3DIfNeeded();
     const model3DDataUrl = engine3D.captureSnapshot();
-    const res = await recordStudentSubmission({
-      studentInfo: state.studentInfo,
-      design: state.design,
-      layout: state.layout,
-      analysis: state.analysis,
-      originalScore: state.originalScore,
-      lastTestResult: state.lastTestResult,
-      groupPhotoDataUrl: state.groupPhotoDataUrl,
-      model3DDataUrl
-    });
-    if (!silent) {
-      showToast(res.cloudSynced
-        ? '📤 已成功提交給老師並同步至雲端試算表！'
-        : '📤 已成功提交本組成果至老師後台管理系統！');
-    }
-    return { ...res, model3DDataUrl };
-  };
-
-  $('submitToTeacherBtn').addEventListener('click', async () => {
-    if (!checkStudentInfoRequired()) return;
-    await submitCurrentWork({ silent: false });
-  });
-
-  $('generateReportBtn').addEventListener('click', async () => {
-    if (!checkStudentInfoRequired()) return;
-    const { model3DDataUrl } = await submitCurrentWork({ silent: true });
-    const dataUrl = await generateGroupReportDataUrl({
+    // 一併自動產生完整「組別抗震認證報告」圖卡附於繳交成果中！
+    const reportCardDataUrl = await generateGroupReportDataUrl({
       studentInfo: state.studentInfo,
       design: state.design,
       layout: state.layout,
@@ -1066,10 +1047,42 @@ function bindEvents() {
       groupPhotoDataUrl: state.groupPhotoDataUrl,
       appliedFixes: state.appliedFixes
     });
-    state.latestReportDataUrl = dataUrl;
-    $('reportPreviewImg').src = dataUrl;
+
+    const res = await recordStudentSubmission({
+      studentInfo: state.studentInfo,
+      design: state.design,
+      layout: state.layout,
+      analysis: state.analysis,
+      originalScore: state.originalScore,
+      lastTestResult: state.lastTestResult,
+      groupPhotoDataUrl: state.groupPhotoDataUrl,
+      model3DDataUrl,
+      reportCardDataUrl
+    });
+
+    if (!silent) {
+      showToast(res.cloudSynced
+        ? '📤 已提交成果與完整抗震認證報告給老師（並同步雲端試算表）！'
+        : '📤 已成功提交成果與完整「組別抗震認證報告」給老師！', 3400);
+    }
+    return { ...res, model3DDataUrl, reportCardDataUrl };
+  };
+
+  $('submitToTeacherBtn').addEventListener('click', async () => {
+    if (!checkStudentInfoRequired()) return;
+    const { reportCardDataUrl } = await submitCurrentWork({ silent: false });
+    state.latestReportDataUrl = reportCardDataUrl;
+    state.latestReportFileTag = buildFileTag(state.studentInfo);
+  });
+
+  $('generateReportBtn').addEventListener('click', async () => {
+    if (!checkStudentInfoRequired()) return;
+    const { reportCardDataUrl } = await submitCurrentWork({ silent: true });
+    state.latestReportDataUrl = reportCardDataUrl;
+    state.latestReportFileTag = buildFileTag(state.studentInfo);
+    $('reportPreviewImg').src = reportCardDataUrl;
     $('reportModal').classList.add('open');
-    showToast('✓ 已生成報告並自動記錄本組成果至老師後台！');
+    showToast('✓ 已生成報告並同步附檔提交至老師後台！');
   });
 
   // ========================================================================
@@ -1137,12 +1150,46 @@ function bindEvents() {
                 <button class="btn btn-blueprint btn-sm save-fb-btn" type="button">儲存</button>
               </div>
             </div>
-            <div class="sub-thumbs">
-              ${item.groupPhotoThumb ? `<img src="${item.groupPhotoThumb}" alt="組別合照" title="組別即時合照" />` : ''}
-              ${item.modelThumb ? `<img src="${item.modelThumb}" alt="3D模型" title="3D結構截圖" />` : ''}
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div class="sub-thumbs">
+                ${item.reportCardThumb ? `<img src="${item.reportCardThumb}" alt="認證報告" title="點選查看完整抗震認證報告" class="open-report-thumb" style="cursor:pointer; border-color:var(--ginger-main);" />` : ''}
+                ${item.groupPhotoThumb ? `<img src="${item.groupPhotoThumb}" alt="組別合照" title="組別即時合照" />` : ''}
+                ${item.modelThumb ? `<img src="${item.modelThumb}" alt="3D模型" title="3D結構截圖" />` : ''}
+              </div>
+              ${item.hasReportCard ? `
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button class="btn btn-primary btn-sm view-report-btn" type="button">📄 查看認證報告</button>
+                  <button class="btn btn-secondary btn-sm dl-report-btn" type="button">⬇️ 下載報告</button>
+                </div>
+              ` : `<span style="font-size:0.72rem; color:var(--cocoa-muted);">（示範資料無附圖報告）</span>`}
             </div>
           </div>
         `;
+
+        const openTeamReport = async (downloadOnly = false) => {
+          const fullUrl = (await loadReportImageFromDB(item.id)) || item.reportCardThumb;
+          if (!fullUrl) {
+            showToast('找不到該組的認證報告圖檔');
+            return;
+          }
+          const tag = buildFileTag(item);
+          if (downloadOnly) {
+            const a = document.createElement('a');
+            a.href = fullUrl;
+            a.download = `三分力學七分甜_${tag}_抗震報告.png`;
+            a.click();
+            showToast(`⬇️ 已下載「${item.teamName}」的抗震認證報告！`);
+            return;
+          }
+          state.latestReportDataUrl = fullUrl;
+          state.latestReportFileTag = tag;
+          $('reportPreviewImg').src = fullUrl;
+          $('reportModal').classList.add('open');
+        };
+
+        card.querySelector('.view-report-btn')?.addEventListener('click', () => openTeamReport(false));
+        card.querySelector('.open-report-thumb')?.addEventListener('click', () => openTeamReport(false));
+        card.querySelector('.dl-report-btn')?.addEventListener('click', () => openTeamReport(true));
 
         card.querySelector('.save-fb-btn').addEventListener('click', () => {
           updateSubmissionFeedback(item.id, {
@@ -1310,8 +1357,7 @@ function bindEvents() {
   $('closeReportModalBtn').addEventListener('click', () => $('reportModal').classList.remove('open'));
   $('downloadReportBtn').addEventListener('click', () => {
     if (!state.latestReportDataUrl) return;
-    const { program, teamName, studentName, studentId } = state.studentInfo;
-    const tag = [program, teamName || '未填隊名', studentName || '未填姓名', studentId].filter(Boolean).join('_');
+    const tag = state.latestReportFileTag || buildFileTag(state.studentInfo);
     const a = document.createElement('a');
     a.href = state.latestReportDataUrl;
     a.download = `三分力學七分甜_${tag}_抗震報告.png`;

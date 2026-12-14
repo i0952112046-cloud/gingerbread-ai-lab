@@ -10,6 +10,74 @@ const KEY_SUBMISSIONS = 'gingerbread_class_submissions_v1';
 const KEY_COURSE_CFG = 'gingerbread_course_config_v1';
 const DEFAULT_PASS = 'teacher888';
 
+// --- IndexedDB 大容量報告圖卡儲存（可輕鬆儲存全班數十組高畫質認證報告）---
+const IDB_NAME = 'gingerbread_reports_db_v1';
+const IDB_STORE = 'reports';
+
+function openReportDB() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return resolve(null);
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveReportImageToDB(id, dataUrl) {
+  if (!dataUrl) return;
+  try {
+    const db = await openReportDB();
+    if (!db) return;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(dataUrl, id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) {
+    console.warn('IndexedDB 儲存報告失敗：', e);
+  }
+}
+
+export async function loadReportImageFromDB(id) {
+  try {
+    const db = await openReportDB();
+    if (!db) return null;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function deleteReportImageFromDB(id) {
+  try {
+    const db = await openReportDB();
+    if (!db) return;
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).delete(id);
+  } catch { /* ignore */ }
+}
+
+async function clearReportImagesInDB() {
+  try {
+    const db = await openReportDB();
+    if (!db) return;
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).clear();
+  } catch { /* ignore */ }
+}
+
 export function getAdminPassword() {
   return localStorage.getItem(KEY_ADMIN_PASS) || DEFAULT_PASS;
 }
@@ -147,11 +215,14 @@ export async function recordStudentSubmission({
   originalScore,
   lastTestResult,
   groupPhotoDataUrl,
-  model3DDataUrl
+  model3DDataUrl,
+  reportCardDataUrl
 }) {
-  const [groupPhotoThumb, modelThumb] = await Promise.all([
+  const [groupPhotoThumb, modelThumb, reportCardThumb, reportCardStored] = await Promise.all([
     createThumbnail(groupPhotoDataUrl, 340),
-    createThumbnail(model3DDataUrl, 300)
+    createThumbnail(model3DDataUrl, 300),
+    createThumbnail(reportCardDataUrl, 200),
+    createThumbnail(reportCardDataUrl, 960)
   ]);
 
   let testSummary = `預估耐受 ${analysis.maxMachineG} g / ${analysis.maxSurvived.label}`;
@@ -190,6 +261,8 @@ export async function recordStudentSubmission({
     testSummary,
     teacherGrade: '',
     teacherNote: '',
+    hasReportCard: Boolean(reportCardStored || reportCardDataUrl),
+    reportCardThumb,
     groupPhotoThumb,
     modelThumb
   };
@@ -200,6 +273,7 @@ export async function recordStudentSubmission({
     (x) => x.studentId !== '未填學號' && x.studentId === entry.studentId && x.teamName === entry.teamName
   );
   if (existingIdx >= 0) {
+    entry.id = list[existingIdx].id; // 沿用同 ID 覆蓋 IndexedDB 報告
     entry.teacherGrade = list[existingIdx].teacherGrade || '';
     entry.teacherNote = list[existingIdx].teacherNote || '';
     list[existingIdx] = entry;
@@ -208,12 +282,17 @@ export async function recordStudentSubmission({
   }
   saveSubmissions(list);
 
+  // 將高畫質認證報告存入 IndexedDB 供老師後台隨時放大檢視、下載與列印
+  if (reportCardStored || reportCardDataUrl) {
+    await saveReportImageToDB(entry.id, reportCardStored || reportCardDataUrl);
+  }
+
   // 若老師有設定雲端試算表 Webhook，背景發送
   const cfg = getCourseConfig();
   let cloudSynced = false;
   if (cfg.webhookUrl) {
     try {
-      const payload = { ...entry, groupPhotoThumb: undefined, modelThumb: undefined };
+      const payload = { ...entry, groupPhotoThumb: undefined, modelThumb: undefined, reportCardThumb: undefined };
       await fetch(cfg.webhookUrl, {
         method: 'POST',
         mode: 'no-cors',
@@ -240,12 +319,14 @@ export function updateSubmissionFeedback(id, { teacherGrade, teacherNote }) {
 }
 
 export function deleteSubmission(id) {
+  deleteReportImageFromDB(id);
   const list = loadSubmissions().filter((item) => item.id !== id);
   saveSubmissions(list);
   return list;
 }
 
 export function clearAllSubmissions() {
+  clearReportImagesInDB();
   localStorage.removeItem(KEY_SUBMISSIONS);
 }
 
