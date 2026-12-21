@@ -1613,189 +1613,254 @@
   const revealLoginCard = document.getElementById("reveal-login-card");
   const revealWorkspace = document.getElementById("reveal-workspace");
   const revealOverlay = document.getElementById("reveal-overlay");
-  const revealNextBtn = document.getElementById("reveal-next-btn");
-  const revealBatchBtn = document.getElementById("reveal-batch-btn");
-  const revealShowScoreCheckbox = document.getElementById("reveal-show-score");
-  const revealSoundCheckbox = document.getElementById("reveal-sound-toggle");
-
-  // 頒獎典禮音效引擎（Web Audio API：小鼓滾奏 + 金馬獎風格銅管號角 + 掌聲與鐘琴）
+  // 典禮交響樂音效引擎（柔和弦樂鋪底 + 3 秒懸念前奏 + 溫潤華麗頒獎樂，無刺耳雜訊）
   const CeremonyAudio = (() => {
     let ctx = null;
+    let masterGain = null;
+    let activeNodes = [];
+
     function getCtx() {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
-      if (!ctx) ctx = new AudioCtx();
+      if (!ctx) {
+        ctx = new AudioCtx();
+        masterGain = ctx.createGain();
+        masterGain.gain.value = 0.85;
+        // 柔和壓縮器避免破音
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.ratio.value = 4;
+        masterGain.connect(comp);
+        comp.connect(ctx.destination);
+      }
       if (ctx.state === "suspended") ctx.resume();
       return ctx;
     }
 
-    function createNoiseBuffer(audioCtx, duration) {
-      const len = Math.floor(audioCtx.sampleRate * duration);
-      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-      return buf;
+    function track(node) {
+      activeNodes.push(node);
+      return node;
     }
 
-    function playBrassNote(audioCtx, freq, startTime, duration, volume = 0.14) {
-      const osc1 = audioCtx.createOscillator();
-      const osc2 = audioCtx.createOscillator();
+    function stopAll() {
+      activeNodes.forEach((n) => {
+        try { n.stop(); } catch {}
+      });
+      activeNodes = [];
+    }
+
+    // 柔和弦樂／法國號合奏音色（溫暖低通濾波，完全不刺耳）
+    function playWarmPad(audioCtx, freq, startTime, duration, volume = 0.09) {
+      const osc1 = track(audioCtx.createOscillator());
+      const osc2 = track(audioCtx.createOscillator());
       const filter = audioCtx.createBiquadFilter();
       const gain = audioCtx.createGain();
 
-      osc1.type = "sawtooth";
-      osc2.type = "triangle";
+      osc1.type = "triangle";
+      osc2.type = "sine";
       osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * 1.003, startTime);
+      osc2.frequency.setValueAtTime(freq * 2, startTime); // 柔和八度泛音
 
       filter.type = "lowpass";
-      filter.frequency.setValueAtTime(1400, startTime);
-      filter.frequency.exponentialRampToValueAtTime(2800, startTime + 0.08);
-      filter.frequency.exponentialRampToValueAtTime(1200, startTime + duration);
+      filter.frequency.setValueAtTime(900, startTime);
+      filter.frequency.linearRampToValueAtTime(1450, startTime + Math.min(0.4, duration * 0.4));
+      filter.frequency.linearRampToValueAtTime(750, startTime + duration);
 
+      const attack = Math.min(0.28, duration * 0.3);
+      const release = Math.min(0.45, duration * 0.4);
       gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(volume, startTime + 0.05);
-      gain.gain.setValueAtTime(volume * 0.85, startTime + Math.max(0.06, duration - 0.12));
+      gain.gain.linearRampToValueAtTime(volume, startTime + attack);
+      gain.gain.setValueAtTime(volume * 0.85, startTime + Math.max(attack, duration - release));
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
+      const g2 = audioCtx.createGain();
+      g2.gain.value = 0.28;
       osc1.connect(filter);
-      osc2.connect(filter);
+      osc2.connect(g2);
+      g2.connect(filter);
       filter.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(masterGain);
 
       osc1.start(startTime);
       osc2.start(startTime);
-      osc1.stop(startTime + duration + 0.02);
-      osc2.stop(startTime + duration + 0.02);
+      osc1.stop(startTime + duration + 0.05);
+      osc2.stop(startTime + duration + 0.05);
     }
 
-    function playChime(audioCtx, freq, startTime, duration = 0.9, volume = 0.09) {
-      const osc = audioCtx.createOscillator();
+    // 溫潤鋼琴／豎琴音色（清澈典雅）
+    function playHarpNote(audioCtx, freq, startTime, duration = 1.4, volume = 0.11) {
+      const osc = track(audioCtx.createOscillator());
+      const harmonic = track(audioCtx.createOscillator());
+      const gain = audioCtx.createGain();
+      const hGain = audioCtx.createGain();
+
+      osc.type = "sine";
+      harmonic.type = "triangle";
+      osc.frequency.setValueAtTime(freq, startTime);
+      harmonic.frequency.setValueAtTime(freq * 2, startTime);
+
+      hGain.gain.setValueAtTime(0.22, startTime);
+      hGain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(0.35, duration));
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(volume, startTime + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      osc.connect(gain);
+      harmonic.connect(hGain);
+      hGain.connect(gain);
+      gain.connect(masterGain);
+
+      osc.start(startTime);
+      harmonic.start(startTime);
+      osc.stop(startTime + duration + 0.04);
+      harmonic.stop(startTime + duration + 0.04);
+    }
+
+    // 柔和低音定音鼓（典禮心跳節奏）
+    function playSoftTimpani(audioCtx, freq, startTime, volume = 0.16) {
+      const osc = track(audioCtx.createOscillator());
       const gain = audioCtx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, startTime);
+      osc.frequency.setValueAtTime(freq * 1.18, startTime);
+      osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.09);
+
       gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(volume, startTime + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+      gain.gain.linearRampToValueAtTime(volume, startTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.55);
+
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(masterGain);
       osc.start(startTime);
-      osc.stop(startTime + duration + 0.02);
+      osc.stop(startTime + 0.6);
     }
 
-    function playApplause(audioCtx, startTime, duration = 2.4, volume = 0.14) {
-      const src = audioCtx.createBufferSource();
-      src.buffer = createNoiseBuffer(audioCtx, duration);
-      const band = audioCtx.createBiquadFilter();
-      band.type = "bandpass";
-      band.frequency.setValueAtTime(1100, startTime);
-      band.Q.setValueAtTime(0.7, startTime);
-
-      const gain = audioCtx.createGain();
-      gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(volume, startTime + 0.25);
-      gain.gain.setValueAtTime(volume * 0.85, startTime + duration * 0.6);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-
-      src.connect(band);
-      band.connect(gain);
-      gain.connect(audioCtx.destination);
-      src.start(startTime);
-      src.stop(startTime + duration + 0.05);
-    }
-
-    // 1. 緊張小鼓滾奏（Drumroll）
-    function playDrumroll(durationSec = 1.2) {
+    // 第一段：約 3 秒的頒獎懸念前奏音樂（弦樂漸強 + 心跳定音鼓 + 豎琴上行）
+    function playSuspenseMusic(durationSec = 3.0) {
       if (!revealSoundCheckbox || !revealSoundCheckbox.checked) return;
       const audioCtx = getCtx();
       if (!audioCtx) return;
+      stopAll();
       const now = audioCtx.currentTime;
-      const noiseBuf = createNoiseBuffer(audioCtx, 0.06);
-      const hits = Math.floor(durationSec * 18);
 
-      for (let i = 0; i < hits; i++) {
-        const progress = i / hits;
-        const t = now + progress * durationSec;
-        const src = audioCtx.createBufferSource();
-        src.buffer = noiseBuf;
-        const filter = audioCtx.createBiquadFilter();
-        filter.type = "highpass";
-        filter.frequency.setValueAtTime(900 + progress * 700, t);
+      // 弦樂屬七懸置和弦鋪底（G2 - D3 - G3 - B3 - D4，營造典禮屏息感）
+      [98.0, 146.83, 196.0, 246.94, 293.66].forEach((f, i) => {
+        playWarmPad(audioCtx, f, now, durationSec, i < 2 ? 0.08 : 0.055);
+      });
 
-        const gain = audioCtx.createGain();
-        const vol = 0.04 + progress * 0.14;
-        gain.gain.setValueAtTime(vol, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      // 穩重定音鼓脈動（每 0.5 秒一下，最後 0.6 秒微加速）
+      const beats = [0.0, 0.55, 1.1, 1.65, 2.15, 2.5, 2.75];
+      beats.forEach((dt, idx) => {
+        const vol = 0.10 + (idx / beats.length) * 0.10;
+        playSoftTimpani(audioCtx, idx % 2 === 0 ? 98.0 : 146.83, now + dt, vol);
+      });
 
-        src.connect(filter);
-        filter.connect(gain);
-        gain.connect(audioCtx.destination);
-        src.start(t);
-        src.stop(t + 0.06);
-      }
-
-      // 低音定音鼓鋪底
-      const timp = audioCtx.createOscillator();
-      const tGain = audioCtx.createGain();
-      timp.type = "sine";
-      timp.frequency.setValueAtTime(92, now);
-      timp.frequency.linearRampToValueAtTime(110, now + durationSec);
-      tGain.gain.setValueAtTime(0.04, now);
-      tGain.gain.linearRampToValueAtTime(0.16, now + durationSec);
-      tGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec + 0.15);
-      timp.connect(tGain);
-      tGain.connect(audioCtx.destination);
-      timp.start(now);
-      timp.stop(now + durationSec + 0.18);
+      // 典雅豎琴／鋼片琴上行樂句（3 秒精準收在屬音等待揭曉）
+      const arpeggio = [
+        [293.66, 0.10], // D4
+        [392.00, 0.45], // G4
+        [440.00, 0.80], // A4
+        [493.88, 1.15], // B4
+        [587.33, 1.50], // D5
+        [659.25, 1.85], // E5
+        [739.99, 2.20], // F#5
+        [783.99, 2.55], // G5
+        [880.00, 2.80], // A5
+      ];
+      arpeggio.forEach(([f, dt]) => {
+        playHarpNote(audioCtx, f, now + dt, 1.1, 0.09);
+      });
     }
 
-    // 2. 頒獎典禮交響號角（依名次分級：grand=冠軍、podium=二三名、standard=優勝佳作）
-    function playFanfare(level = "standard") {
+    // 第二段：揭曉瞬間的華麗交響頒獎樂
+    function playAwardTheme(level = "standard") {
       if (!revealSoundCheckbox || !revealSoundCheckbox.checked) return;
       const audioCtx = getCtx();
       if (!audioCtx) return;
+      stopAll();
       const now = audioCtx.currentTime;
 
       if (level === "grand") {
-        // 金馬獎冠軍盛大銅管號角 + 鐘琴 + 滿場掌聲
-        const melody = [
-          [392.0, 0.0, 0.18, 0.16],  // G4
-          [523.25, 0.18, 0.18, 0.18], // C5
-          [659.25, 0.36, 0.18, 0.18], // E5
-          [783.99, 0.54, 0.34, 0.20], // G5
-          [659.25, 0.90, 0.18, 0.17], // E5
-          [783.99, 1.08, 0.22, 0.19], // G5
-          [1046.5, 1.32, 1.35, 0.22], // C6
+        // 🥇 冠軍：盛大金馬典禮交響主題（C Major 輝煌進行曲 ~5.2 秒）
+        playSoftTimpani(audioCtx, 130.81, now, 0.22);
+        playSoftTimpani(audioCtx, 196.0, now + 1.5, 0.18);
+        playSoftTimpani(audioCtx, 130.81, now + 3.0, 0.24);
+
+        // 4 組交響弦樂和弦進行：C -> G/B -> F -> C
+        const chords = [
+          { t: 0.0, dur: 1.5, notes: [130.81, 261.63, 329.63, 392.0] },
+          { t: 1.45, dur: 1.55, notes: [123.47, 246.94, 293.66, 392.0] },
+          { t: 2.95, dur: 1.1, notes: [174.61, 261.63, 349.23, 440.0] },
+          { t: 4.0, dur: 1.8, notes: [130.81, 261.63, 329.63, 392.0, 523.25] },
         ];
-        melody.forEach(([f, dt, dur, vol]) => playBrassNote(audioCtx, f, now + dt, dur, vol));
-        // 終止和弦（C Major 輝煌和聲）
-        [261.63, 523.25, 659.25, 783.99].forEach((f) => playBrassNote(audioCtx, f, now + 1.32, 1.35, 0.10));
-        // 金色鐘琴琶音
-        [1046.5, 1318.5, 1567.98, 2093.0].forEach((f, idx) => playChime(audioCtx, f, now + 1.35 + idx * 0.08, 1.2, 0.08));
-        playApplause(audioCtx, now + 0.6, 3.6, 0.16);
+        chords.forEach((c) => c.notes.forEach((f) => playWarmPad(audioCtx, f, now + c.t, c.dur, 0.065)));
+
+        // 主旋律（溫潤交響號角＋鋼片琴雙層）
+        const melody = [
+          [523.25, 0.0, 0.45],  // C5
+          [659.25, 0.45, 0.45], // E5
+          [783.99, 0.90, 0.60], // G5
+          [880.00, 1.50, 0.45], // A5
+          [783.99, 1.95, 0.45], // G5
+          [659.25, 2.40, 0.55], // E5
+          [698.46, 2.95, 0.50], // F5
+          [783.99, 3.45, 0.55], // G5
+          [1046.5, 4.00, 1.75], // C6
+        ];
+        melody.forEach(([f, dt, dur]) => {
+          playWarmPad(audioCtx, f, now + dt, dur + 0.15, 0.10);
+          playHarpNote(audioCtx, f, now + dt, dur + 0.6, 0.09);
+        });
+
+        // 華麗金色豎琴滑音收尾
+        [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, idx) => {
+          playHarpNote(audioCtx, f, now + 4.05 + idx * 0.08, 1.6, 0.075);
+        });
       } else if (level === "podium") {
-        // 亞軍／季軍華麗號角
-        const melody = [
-          [392.0, 0.0, 0.16, 0.15],
-          [523.25, 0.16, 0.16, 0.17],
-          [659.25, 0.32, 0.18, 0.17],
-          [783.99, 0.52, 0.95, 0.19],
+        // 🥈🥉 亞軍／季軍：優雅典禮交響樂（~4.0 秒）
+        playSoftTimpani(audioCtx, 130.81, now, 0.19);
+        playSoftTimpani(audioCtx, 130.81, now + 2.2, 0.19);
+
+        const chords = [
+          { t: 0.0, dur: 1.2, notes: [130.81, 261.63, 329.63, 392.0] },
+          { t: 1.15, dur: 1.1, notes: [174.61, 261.63, 349.23, 440.0] },
+          { t: 2.2, dur: 1.8, notes: [130.81, 261.63, 329.63, 392.0, 523.25] },
         ];
-        melody.forEach(([f, dt, dur, vol]) => playBrassNote(audioCtx, f, now + dt, dur, vol));
-        [523.25, 659.25].forEach((f) => playBrassNote(audioCtx, f, now + 0.52, 0.95, 0.09));
-        [1046.5, 1318.5, 1567.98].forEach((f, idx) => playChime(audioCtx, f, now + 0.55 + idx * 0.08, 0.9, 0.07));
-        playApplause(audioCtx, now + 0.35, 2.5, 0.13);
+        chords.forEach((c) => c.notes.forEach((f) => playWarmPad(audioCtx, f, now + c.t, c.dur, 0.065)));
+
+        const melody = [
+          [523.25, 0.0, 0.40],
+          [659.25, 0.40, 0.40],
+          [783.99, 0.80, 0.45],
+          [880.00, 1.25, 0.45],
+          [783.99, 1.70, 0.50],
+          [1046.5, 2.20, 1.65],
+        ];
+        melody.forEach(([f, dt, dur]) => {
+          playWarmPad(audioCtx, f, now + dt, dur + 0.1, 0.095);
+          playHarpNote(audioCtx, f, now + dt, dur + 0.5, 0.085);
+        });
       } else {
-        // 佳作／優勝典禮和弦＋掌聲
-        playBrassNote(audioCtx, 523.25, now, 0.65, 0.13);
-        playBrassNote(audioCtx, 659.25, now + 0.08, 0.65, 0.12);
-        playBrassNote(audioCtx, 783.99, now + 0.16, 0.75, 0.14);
-        playChime(audioCtx, 1046.5, now + 0.22, 0.85, 0.08);
-        playApplause(audioCtx, now + 0.2, 1.8, 0.10);
+        // 🎖️🌟 佳作／優勝：溫馨明快頒獎樂（~3.2 秒）
+        playSoftTimpani(audioCtx, 130.81, now, 0.15);
+        [130.81, 261.63, 329.63, 392.0].forEach((f) => playWarmPad(audioCtx, f, now, 1.6, 0.06));
+        [196.0, 293.66, 392.0, 493.88].forEach((f) => playWarmPad(audioCtx, f, now + 1.4, 1.8, 0.06));
+
+        const melody = [
+          [523.25, 0.0, 0.35],
+          [659.25, 0.35, 0.35],
+          [783.99, 0.70, 0.65],
+          [659.25, 1.40, 0.35],
+          [783.99, 1.75, 1.35],
+        ];
+        melody.forEach(([f, dt, dur]) => {
+          playHarpNote(audioCtx, f, now + dt, dur + 0.5, 0.095);
+          playWarmPad(audioCtx, f, now + dt, dur, 0.065);
+        });
       }
     }
 
-    return { playDrumroll, playFanfare };
+    return { playSuspenseMusic, playAwardTheme, stopAll };
   })();
 
   let isRevealingAnim = false;
@@ -1942,6 +2007,32 @@
     document.getElementById("reveal-list-honorable").innerHTML = byRank.slice(7, 11).map(renderSlot).join("");
   }
 
+  function runSuspenseCountdown(tierTitle, headlineText, onComplete) {
+    const suspenseMs = 3000;
+    document.getElementById("reveal-tier-badge").textContent = tierTitle;
+    const contentEl = document.getElementById("reveal-card-content");
+    let remain = 3;
+    const renderTick = () => {
+      contentEl.innerHTML = `
+        <p class="reveal-prompt-emoji">✨</p>
+        <div class="reveal-winner-rank">${headlineText}</div>
+        <div class="reveal-winner-score" style="font-size:32px;margin-top:6px;">${remain}</div>
+      `;
+    };
+    renderTick();
+    CeremonyAudio.playSuspenseMusic(suspenseMs / 1000);
+
+    const timer = setInterval(() => {
+      remain -= 1;
+      if (remain > 0) renderTick();
+    }, 1000);
+
+    setTimeout(() => {
+      clearInterval(timer);
+      onComplete();
+    }, suspenseMs);
+  }
+
   function revealNextOne() {
     if (isRevealingAnim || revealedCount >= revealOrder.length) return;
     const item = revealOrder[revealedCount];
@@ -1949,33 +2040,21 @@
     revealNextBtn.disabled = true;
     revealBatchBtn.disabled = true;
 
-    const isTop3 = item.rank <= 3;
-    const rollMs = isTop3 ? 1600 : 950;
-
-    // 揭曉前懸念畫面＋小鼓滾奏
-    document.getElementById("reveal-tier-badge").textContent = item.award.tierTitle;
-    document.getElementById("reveal-card-content").innerHTML = `
-      <p class="reveal-prompt-emoji">🥁</p>
-      <div class="reveal-winner-rank">${item.award.label} 得獎的是⋯⋯</div>
-      <p class="reveal-prompt-sub">請全場屏息以待！</p>
-    `;
-    CeremonyAudio.playDrumroll(rollMs / 1000);
-
-    setTimeout(() => {
+    runSuspenseCountdown(item.award.tierTitle, `${item.award.label} 得獎的是⋯⋯`, () => {
       revealedCount += 1;
       isRevealingAnim = false;
       renderRevealState([item]);
       if (item.rank === 1) {
-        CeremonyAudio.playFanfare("grand");
+        CeremonyAudio.playAwardTheme("grand");
         launchConfetti(100);
       } else if (item.rank <= 3) {
-        CeremonyAudio.playFanfare("podium");
+        CeremonyAudio.playAwardTheme("podium");
         launchConfetti(55);
       } else {
-        CeremonyAudio.playFanfare("standard");
-        launchConfetti(22);
+        CeremonyAudio.playAwardTheme("standard");
+        launchConfetti(25);
       }
-    }, rollMs);
+    });
   }
 
   function revealCurrentTierBatch() {
@@ -1993,30 +2072,25 @@
     revealNextBtn.disabled = true;
     revealBatchBtn.disabled = true;
 
-    document.getElementById("reveal-tier-badge").textContent = tierTitle;
-    document.getElementById("reveal-card-content").innerHTML = `
-      <p class="reveal-prompt-emoji">🥁</p>
-      <div class="reveal-winner-rank">${tierTitle} 得獎名單即將揭曉⋯⋯</div>
-    `;
-    CeremonyAudio.playDrumroll(1.1);
-
-    setTimeout(() => {
+    runSuspenseCountdown(tierTitle, `${tierTitle} 得獎名單即將揭曉⋯⋯`, () => {
       revealedCount = idx;
       isRevealingAnim = false;
       renderRevealState(batch);
-      CeremonyAudio.playFanfare("podium");
+      CeremonyAudio.playAwardTheme("podium");
       launchConfetti(45);
-    }, 1100);
+    });
   }
 
   document.getElementById("open-reveal-btn").addEventListener("click", openRevealCeremony);
   revealNextBtn.addEventListener("click", revealNextOne);
   revealBatchBtn.addEventListener("click", revealCurrentTierBatch);
   document.getElementById("reveal-reset-btn").addEventListener("click", () => {
+    CeremonyAudio.stopAll();
     revealedCount = 0;
     renderRevealState(null);
   });
   document.getElementById("reveal-close-btn").addEventListener("click", () => {
+    CeremonyAudio.stopAll();
     revealOverlay.classList.add("hidden");
   });
   revealShowScoreCheckbox.addEventListener("change", () => {
