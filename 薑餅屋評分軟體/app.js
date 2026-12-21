@@ -4,10 +4,10 @@
   const STORAGE_KEY = "gingerbread_contest_v2";
   const FIREBASE_URL_STORAGE_KEY = "gingerbread_firebase_db_url";
   const GEMINI_KEY_STORAGE_KEY = "gingerbread_gemini_api_key";
-  // 若要固定綁定雲端即時資料庫（部署至 GitHub Pages 用），請將 Firebase Realtime Database 網址貼在下方引號內：
-  // 例如：const FIREBASE_DB_URL = "https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app";
+  // Firebase 公開專案設定（驗證與權限由 Google Firebase Authentication 與伺服器端 Security Rules 強制控管，前端不含任何教師密碼）
   const FIREBASE_DB_URL = "https://gingerbread-contest-2026-default-rtdb.asia-southeast1.firebasedatabase.app";
-  const TEACHER_PASSWORD = "teacher888";
+  const FIREBASE_WEB_API_KEY = "AIzaSyCvsw9bavgsMWjo_j-tGCjamJmdQrQPTL4";
+  const TEACHER_AUTH_EMAIL = "teacher@gingerbread.contest";
   const DEFAULT_TEAMS = [
     "汪汪隊力大工（營建）",
     "老大教（營建）",
@@ -117,6 +117,98 @@
 
   let activeFirebaseUrl = resolveFirebaseUrl();
 
+  // ==================== Firebase Authentication（伺服器端驗證） ====================
+  let anonSession = null;    // { idToken, refreshToken, expiresAt }
+  let teacherSession = null; // { idToken, refreshToken, expiresAt }
+
+  function isTeacherAuthenticated() {
+    return Boolean(teacherSession && teacherSession.idToken);
+  }
+
+  async function refreshFirebaseSession(session) {
+    if (!session || !session.refreshToken) return null;
+    const res = await fetch(
+      `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(session.refreshToken)}`,
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    session.idToken = data.id_token;
+    session.refreshToken = data.refresh_token || session.refreshToken;
+    session.expiresAt = Date.now() + Math.max(60, Number(data.expires_in) - 120) * 1000;
+    return session.idToken;
+  }
+
+  async function ensureAnonToken() {
+    if (anonSession && anonSession.idToken) {
+      if (Date.now() < anonSession.expiresAt) return anonSession.idToken;
+      const refreshed = await refreshFirebaseSession(anonSession);
+      if (refreshed) return refreshed;
+    }
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ returnSecureToken: true }),
+      }
+    );
+    if (!res.ok) throw new Error(`匿名驗證失敗 (${res.status})`);
+    const data = await res.json();
+    anonSession = {
+      idToken: data.idToken,
+      refreshToken: data.refreshToken,
+      expiresAt: Date.now() + Math.max(60, Number(data.expiresIn) - 120) * 1000,
+    };
+    return anonSession.idToken;
+  }
+
+  async function signInTeacherWithFirebase(password) {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: TEACHER_AUTH_EMAIL,
+          password: String(password || ""),
+          returnSecureToken: true,
+        }),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.idToken) {
+      throw new Error("密碼錯誤，請確認教師密碼。");
+    }
+    teacherSession = {
+      idToken: data.idToken,
+      refreshToken: data.refreshToken,
+      expiresAt: Date.now() + Math.max(60, Number(data.expiresIn) - 120) * 1000,
+    };
+    return teacherSession.idToken;
+  }
+
+  async function getFirebaseToken(requireTeacher = false) {
+    if (teacherSession && teacherSession.idToken) {
+      if (Date.now() < teacherSession.expiresAt) return teacherSession.idToken;
+      const refreshed = await refreshFirebaseSession(teacherSession);
+      if (refreshed) return refreshed;
+      teacherSession = null;
+    }
+    if (requireTeacher) {
+      throw new Error("需要教師身分驗證，請先輸入教師密碼登入。");
+    }
+    return ensureAnonToken();
+  }
+
+  function signOutTeacherSession() {
+    teacherSession = null;
+  }
+
   function encodeFbKey(str) {
     return encodeURIComponent(String(str)).replace(/\./g, "%2E");
   }
@@ -129,29 +221,69 @@
     }
   }
 
-  // Firebase 對純數字鍵可能會回傳陣列（含 null），此函式統一轉回一般物件
-  function normalizeMap(raw, decodeKeys = false) {
+  // 資料安全型別轉型與 XSS 防護
+  function safeNum(v, fallback = 0) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function safeScore(v) {
+    return Math.max(0, Math.min(100, safeNum(v, 0)));
+  }
+
+  function safeCriterion(v) {
+    return Math.max(0, Math.min(25, safeNum(v, 0)));
+  }
+
+  function safeImageDataUrl(v) {
+    const str = String(v || "").trim();
+    if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(str)) {
+      return str;
+    }
+    return "";
+  }
+
+  function sanitizeScoreRecord(rec) {
+    if (!rec || typeof rec !== "object") return null;
+    const rawScores = rec.scores && typeof rec.scores === "object" ? rec.scores : {};
+    const scores = {
+      difficulty: safeCriterion(rawScores.difficulty),
+      color: safeCriterion(rawScores.color),
+      overall: safeCriterion(rawScores.overall),
+      creativity: safeCriterion(rawScores.creativity),
+    };
+    return {
+      scores,
+      total: safeScore(rec.total),
+      comment: typeof rec.comment === "string" ? rec.comment : "",
+      mode: typeof rec.mode === "string" ? rec.mode : "",
+      thumbnail: safeImageDataUrl(rec.thumbnail),
+      updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : "",
+    };
+  }
+
+  // Firebase 對純數字鍵可能會回傳陣列（含 null），此函式統一轉回一般物件並做安全淨化
+  function normalizeMap(raw, decodeKeys = false, sanitizeRecords = false) {
     const out = {};
     if (!raw || typeof raw !== "object") return out;
+    const assignEntry = (k, v) => {
+      if (v === null || v === undefined) return;
+      const val = sanitizeRecords ? sanitizeScoreRecord(v) : v;
+      if (val !== null) out[decodeKeys ? decodeFbKey(k) : k] = val;
+    };
     if (Array.isArray(raw)) {
-      raw.forEach((val, idx) => {
-        if (val !== null && val !== undefined) out[String(idx)] = val;
-      });
+      raw.forEach((val, idx) => assignEntry(String(idx), val));
     } else {
-      Object.entries(raw).forEach(([k, v]) => {
-        if (v !== null && v !== undefined) {
-          out[decodeKeys ? decodeFbKey(k) : k] = v;
-        }
-      });
+      Object.entries(raw).forEach(([k, v]) => assignEntry(k, v));
     }
     return out;
   }
 
   function normalizeNestedMap(raw, decodeOuter = false) {
-    const outer = normalizeMap(raw, decodeOuter);
+    const outer = normalizeMap(raw, decodeOuter, false);
     const out = {};
     Object.entries(outer).forEach(([k, v]) => {
-      out[k] = normalizeMap(v, false);
+      out[k] = normalizeMap(v, false, true);
     });
     return out;
   }
@@ -161,7 +293,9 @@
     if (!pill) return;
     if (live) {
       pill.className = "sync-pill live";
-      const label = activeFirebaseUrl ? "Firebase 即時同步" : "即時同步";
+      const label = activeFirebaseUrl
+        ? (isTeacherAuthenticated() ? "Firebase 安全連線（教師）" : "Firebase 安全連線")
+        : "即時同步";
       pill.textContent = timeText ? `🟢 ${label} (${timeText})` : `🟢 ${label}中`;
     } else {
       pill.className = "sync-pill offline";
@@ -179,7 +313,10 @@
     };
     if (typeof nextVersion === "number") serverVersion = nextVersion;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      // 僅在教師已驗證或本機模式快取完整成績；學生端不快取他組總成績
+      if (isTeacherAuthenticated() || !activeFirebaseUrl) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }
     } catch {}
     const tStr = updatedAt ? new Date(updatedAt).toLocaleTimeString("zh-TW", { hour12: false }) : "";
     updateSyncPill(isLiveBackend, tStr);
@@ -194,33 +331,86 @@
     renderResults();
   }
 
-  async function firebasePut(subPath, value) {
-    const res = await fetch(`${activeFirebaseUrl}/contest/${subPath}.json`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(value),
-    });
-    if (!res.ok) throw new Error(`Firebase 寫入失敗 (${res.status})，請確認資料庫規則已開啟讀寫`);
+  async function firebaseRequest(subPath, method = "GET", value = undefined, requireTeacher = false) {
+    const token = await getFirebaseToken(requireTeacher);
+    const sep = subPath.includes("?") ? "&" : "?";
+    const url = `${activeFirebaseUrl}/contest/${subPath}${sep}auth=${encodeURIComponent(token)}`;
+    const opts = { method, cache: "no-store" };
+    if (value !== undefined) {
+      opts.headers = { "Content-Type": "application/json" };
+      opts.body = JSON.stringify(value);
+    }
+    const res = await fetch(url, opts);
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        throw new Error("權限不足或驗證已逾時，請重新登入教師密碼");
+      }
+      throw new Error(`Firebase 請求失敗 (${res.status})`);
+    }
     return res.json();
   }
 
+  async function firebasePut(subPath, value, requireTeacher = false) {
+    return firebaseRequest(`${subPath}.json`, "PUT", value, requireTeacher);
+  }
+
+  async function firebaseDelete(subPath, requireTeacher = true) {
+    return firebaseRequest(`${subPath}.json`, "DELETE", undefined, requireTeacher);
+  }
+
   async function firebaseFetchState() {
-    const res = await fetch(`${activeFirebaseUrl}/contest.json?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) throw new Error(`Firebase 讀取失敗 (${res.status})`);
-    const raw = await res.json();
     const base = createDefaultState();
-    if (!raw) {
-      return { state: base, updatedAt: new Date().toISOString() };
+
+    // 1. 教師已通過伺服器端 Firebase Auth 驗證：讀取完整競賽狀態
+    if (isTeacherAuthenticated()) {
+      const raw = await firebaseRequest(`.json?t=${Date.now()}`, "GET", undefined, true);
+      if (!raw) {
+        return { state: base, updatedAt: new Date().toISOString() };
+      }
+      const teamsArr = Array.isArray(raw.teams) && raw.teams.length === TEAM_COUNT
+        ? raw.teams.map((t, i) => ({ id: safeNum(t?.id, i + 1), name: String(t?.name || base.teams[i].name) }))
+        : base.teams;
+      return {
+        state: {
+          teams: teamsArr,
+          studentScores: normalizeNestedMap(raw.studentScores, false),
+          aiScores: normalizeMap(raw.aiScores, false, true),
+          teacherScores: normalizeNestedMap(raw.teacherScores, true),
+        },
+        updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+      };
     }
-    const teamsArr = Array.isArray(raw.teams) && raw.teams.length === TEAM_COUNT ? raw.teams : base.teams;
+
+    // 2. 學生／未驗證教師端：依最小權限原則，僅讀取組別清單與「自己所選組別」的已送出紀錄（完全無法窺探總成績或他人分數）
+    const token = await getFirebaseToken(false);
+    const teamsRes = await fetch(`${activeFirebaseUrl}/contest/teams.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!teamsRes.ok) throw new Error(`Firebase 讀取組別失敗 (${teamsRes.status})`);
+    const rawTeams = await teamsRes.json();
+    const teamsArr = Array.isArray(rawTeams) && rawTeams.length === TEAM_COUNT
+      ? rawTeams.map((t, i) => ({ id: safeNum(t?.id, i + 1), name: String(t?.name || base.teams[i].name) }))
+      : base.teams;
+
+    const studentScores = {};
+    const ownId = studentOwnSelect ? studentOwnSelect.value : "";
+    if (ownId) {
+      const ownRes = await fetch(
+        `${activeFirebaseUrl}/contest/studentScores/${encodeURIComponent(ownId)}.json?auth=${encodeURIComponent(token)}&t=${Date.now()}`,
+        { cache: "no-store" }
+      );
+      if (ownRes.ok) {
+        const ownRaw = await ownRes.json();
+        studentScores[ownId] = normalizeMap(ownRaw, false, true);
+      }
+    }
+
     return {
       state: {
         teams: teamsArr,
-        studentScores: normalizeNestedMap(raw.studentScores, false),
-        aiScores: normalizeMap(raw.aiScores, false),
-        teacherScores: normalizeNestedMap(raw.teacherScores, true),
+        studentScores,
+        aiScores: {},
+        teacherScores: {},
       },
-      updatedAt: raw.updatedAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
   }
 
@@ -228,26 +418,29 @@
     if (activeFirebaseUrl) {
       const now = new Date().toISOString();
       if (endpoint === "/api/score/student") {
-        await firebasePut(`studentScores/${payload.fromTeamId}/${payload.targetTeamId}`, payload.record);
+        await firebasePut(`studentScores/${payload.fromTeamId}/${payload.targetTeamId}`, payload.record, false);
+        await firebasePut("updatedAt", now, false);
       } else if (endpoint === "/api/score/ai") {
-        await firebasePut(`aiScores/${payload.teamId}`, payload.record);
+        await firebasePut(`aiScores/${payload.teamId}`, payload.record, true);
+        await firebasePut("updatedAt", now, true);
       } else if (endpoint === "/api/score/teacher") {
-        if (payload.password !== TEACHER_PASSWORD) throw new Error("教師密碼錯誤");
-        await firebasePut(`teacherScores/${encodeFbKey(payload.teacherName)}/${payload.teamId}`, payload.record);
+        await firebasePut(`teacherScores/${encodeFbKey(payload.teacherName)}/${payload.teamId}`, payload.record, true);
+        await firebasePut("updatedAt", now, true);
       } else if (endpoint === "/api/teams") {
-        await firebasePut("teams", payload.teams);
+        await firebasePut("teams", payload.teams, true);
+        await firebasePut("updatedAt", now, true);
       } else if (endpoint === "/api/import") {
         const current = (await firebaseFetchState()).state;
         if (payload.studentScores) {
           Object.entries(payload.studentScores).forEach(([fId, targets]) => {
             if (!current.studentScores[fId]) current.studentScores[fId] = {};
-            Object.assign(current.studentScores[fId], targets);
+            Object.assign(current.studentScores[fId], normalizeMap(targets, false, true));
           });
-          await firebasePut("studentScores", current.studentScores);
+          await firebasePut("studentScores", current.studentScores, true);
         }
         if (payload.aiScores) {
-          Object.assign(current.aiScores, payload.aiScores);
-          await firebasePut("aiScores", current.aiScores);
+          Object.assign(current.aiScores, normalizeMap(payload.aiScores, false, true));
+          await firebasePut("aiScores", current.aiScores, true);
         }
         if (payload.teacherScores) {
           const encodedMap = {};
@@ -257,15 +450,18 @@
           Object.entries(payload.teacherScores).forEach(([tName, targets]) => {
             const k = encodeFbKey(tName);
             if (!encodedMap[k]) encodedMap[k] = {};
-            Object.assign(encodedMap[k], targets);
+            Object.assign(encodedMap[k], normalizeMap(targets, false, true));
           });
-          await firebasePut("teacherScores", encodedMap);
+          await firebasePut("teacherScores", encodedMap, true);
         }
+        await firebasePut("updatedAt", now, true);
       } else if (endpoint === "/api/reset") {
-        if (payload.password !== TEACHER_PASSWORD) throw new Error("教師密碼錯誤");
-        await fetch(`${activeFirebaseUrl}/contest.json`, { method: "DELETE" });
+        // 根節點已鎖死禁止刪除，僅由驗證後的教師逐一清空三個成績子節點
+        await firebaseDelete("studentScores", true);
+        await firebaseDelete("aiScores", true);
+        await firebaseDelete("teacherScores", true);
+        await firebasePut("updatedAt", now, true);
       }
-      await firebasePut("updatedAt", now);
       const fresh = await firebaseFetchState();
       isLiveBackend = true;
       lastFirebaseHash = JSON.stringify(fresh.state);
@@ -287,14 +483,14 @@
     return data;
   }
 
-  async function pollServerState() {
+  async function pollServerState(forceRefresh = false) {
     if (activeFirebaseUrl) {
       try {
         const fresh = await firebaseFetchState();
         const hash = JSON.stringify(fresh.state);
         const wasOffline = !isLiveBackend;
         isLiveBackend = true;
-        if (wasOffline || hash !== lastFirebaseHash) {
+        if (forceRefresh || wasOffline || hash !== lastFirebaseHash) {
           lastFirebaseHash = hash;
           applyRemoteState(fresh.state, serverVersion + 1, fresh.updatedAt);
         } else {
@@ -319,7 +515,7 @@
       const data = await res.json();
       const wasOffline = !isLiveBackend;
       isLiveBackend = true;
-      if (wasOffline || (typeof data.version === "number" && data.version > serverVersion)) {
+      if (forceRefresh || wasOffline || (typeof data.version === "number" && data.version > serverVersion)) {
         applyRemoteState(data.state, data.version, data.updatedAt);
       } else {
         updateSyncPill(true);
@@ -615,10 +811,10 @@
         <div class="history-item">
           <div class="history-top">
             <span>${escapeHtml(getTeamName(targetId))}</span>
-            <span class="history-score">${rec.total} 分</span>
+            <span class="history-score">${safeScore(rec.total)} 分</span>
           </div>
           <div class="history-meta">
-            難度 ${rec.scores.difficulty} · 色彩 ${rec.scores.color} · 整體 ${rec.scores.overall} · 創意 ${rec.scores.creativity}
+            難度 ${safeCriterion(rec.scores?.difficulty)} · 色彩 ${safeCriterion(rec.scores?.color)} · 整體 ${safeCriterion(rec.scores?.overall)} · 創意 ${safeCriterion(rec.scores?.creativity)}
           </div>
           ${rec.comment ? `<div class="history-meta mt-xs">評語：${escapeHtml(rec.comment)}</div>` : ""}
         </div>
@@ -632,6 +828,9 @@
     studentTargetSelect.value = "";
     populateStudentTargetTeams(ownId);
     handleStudentTargetChange();
+    if (activeFirebaseUrl && ownId) {
+      pollServerState(true);
+    }
   });
 
   studentTargetSelect.addEventListener("change", handleStudentTargetChange);
@@ -695,8 +894,8 @@
       `<option value="">-- 請選擇要進行 AI 評分的組別 --</option>` +
       state.teams
         .map((t) => {
-          const done = state.aiScores[t.id] ? ` ✓ (${state.aiScores[t.id].total}分)` : "";
-          return `<option value="${t.id}">${escapeHtml(t.name)}${done}</option>`;
+          const done = state.aiScores[t.id] ? ` ✓ (${safeScore(state.aiScores[t.id].total)}分)` : "";
+          return `<option value="${safeNum(t.id)}">${escapeHtml(t.name)}${done}</option>`;
         })
         .join("");
     if (prev) aiTargetSelect.value = prev;
@@ -1144,7 +1343,7 @@
 
     try {
       const rawKey = document.getElementById("gemini-api-key").value.trim();
-      // 防止瀏覽器自動填入密碼（例如 teacher888）誤當成 Gemini API Key（支援 AIza 與新版 AQ. 金鑰）
+      // 防止瀏覽器自動填入一般密碼誤當成 Gemini API Key（支援 AIza 與新版 AQ. 金鑰）
       const apiKey = (rawKey.startsWith("AIza") || rawKey.startsWith("AQ.")) ? rawKey : "";
       if (rawKey && !apiKey) {
         document.getElementById("gemini-api-key").value = "";
@@ -1197,10 +1396,22 @@
       updatedAt: new Date().toISOString(),
     };
 
+    if (activeFirebaseUrl && !isTeacherAuthenticated()) {
+      const pwd = prompt("儲存 AI 美感成績至雲端資料庫需要教師密碼驗證，請輸入教師密碼：");
+      if (pwd === null) return;
+      try {
+        await signInTeacherWithFirebase(pwd);
+        await pollServerState(true);
+      } catch (err) {
+        showToast(err.message || "教師密碼驗證失敗，無法寫入雲端", "error");
+        return;
+      }
+    }
+
     if (isLiveBackend) {
       try {
         await apiPost("/api/score/ai", { teamId, record });
-        showToast(`已即時同步「${getTeamName(teamId)}」的 AI 美感成績（${rest.total} 分）`, "success");
+        showToast(`已即時同步「${getTeamName(teamId)}」的 AI 美感成績（${safeScore(rest.total)} 分）`, "success");
         return;
       } catch (err) {
         showToast(`即時同步失敗：${err.message}`, "error");
@@ -1212,24 +1423,29 @@
     saveState();
     populateAiTeams();
     renderAiOverview();
-    showToast(`已儲存「${getTeamName(teamId)}」的 AI 美感成績（${rest.total} 分）`, "success");
+    showToast(`已儲存「${getTeamName(teamId)}」的 AI 美感成績（${safeScore(rest.total)} 分）`, "success");
   });
 
   function renderAiOverview() {
     const doneCount = Object.keys(state.aiScores).length;
-    document.getElementById("ai-progress-chip").textContent = `已完成 ${doneCount} / ${TEAM_COUNT} 組`;
+    const chip = document.getElementById("ai-progress-chip");
+    if (activeFirebaseUrl && !isTeacherAuthenticated()) {
+      chip.textContent = "🔒 教師登入後檢視各組 AI 狀態";
+    } else {
+      chip.textContent = `已完成 ${doneCount} / ${TEAM_COUNT} 組`;
+    }
 
     const grid = document.getElementById("ai-overview-grid");
     grid.innerHTML = state.teams
       .map((t) => {
         const rec = state.aiScores[t.id];
         return `
-          <div class="overview-card ${rec ? "done" : ""}" data-team="${t.id}">
+          <div class="overview-card ${rec ? "done" : ""}" data-team="${safeNum(t.id)}">
             <div class="history-top">
               <span>${escapeHtml(t.name)}</span>
-              <span class="history-score">${rec ? `${rec.total} 分` : "—"}</span>
+              <span class="history-score">${rec ? `${safeScore(rec.total)} 分` : "—"}</span>
             </div>
-            <div class="history-meta">${rec ? rec.mode : "尚未進行 AI 評分"}</div>
+            <div class="history-meta">${rec ? escapeHtml(rec.mode) : (activeFirebaseUrl && !isTeacherAuthenticated() ? "教師驗證後可檢視" : "尚未進行 AI 評分")}</div>
           </div>
         `;
       })
@@ -1259,44 +1475,56 @@
     document.getElementById("teacher-preview-total").textContent = `${total} 分`;
   }
 
-  document.getElementById("teacher-login-form").addEventListener("submit", (e) => {
+  document.getElementById("teacher-login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const pwd = document.getElementById("teacher-password").value;
     const name = document.getElementById("teacher-name").value.trim();
     const errEl = document.getElementById("teacher-login-error");
+    const submitBtn = e.target.querySelector('button[type="submit"]');
 
-    if (pwd !== TEACHER_PASSWORD) {
-      errEl.textContent = "密碼錯誤，請確認教師評分密碼。";
-      errEl.classList.remove("hidden");
-      return;
-    }
     if (!name) {
       errEl.textContent = "請輸入教師姓名後再進入評分。";
       errEl.classList.remove("hidden");
       return;
     }
 
-    errEl.classList.add("hidden");
-    activeTeacher = name;
-    unlockResultsBackend();
-    document.getElementById("teacher-password").value = "";
-    document.getElementById("active-teacher-name").textContent = `${activeTeacher}`;
-    document.getElementById("teacher-auth-badge").textContent = `✅ 已驗證：${activeTeacher}`;
-    teacherLoginCard.classList.add("hidden");
-    teacherWorkspace.classList.remove("hidden");
-
-    populateTeacherTeams();
-    renderTeacherHistory();
-    showToast(`歡迎 ${activeTeacher}，已進入教師評分與後台系統`, "success");
+    submitBtn.disabled = true;
+    submitBtn.textContent = "驗證中...";
+    try {
+      await signInTeacherWithFirebase(pwd);
+      errEl.classList.add("hidden");
+      activeTeacher = name;
+      document.getElementById("teacher-password").value = "";
+      document.getElementById("active-teacher-name").textContent = `${activeTeacher}`;
+      document.getElementById("teacher-auth-badge").textContent = `✅ 已驗證：${activeTeacher}`;
+      teacherLoginCard.classList.add("hidden");
+      teacherWorkspace.classList.remove("hidden");
+      await pollServerState(true);
+      unlockResultsBackend();
+      populateTeacherTeams();
+      renderTeacherHistory();
+      showToast(`歡迎 ${activeTeacher}，已通過伺服器驗證並進入教師系統`, "success");
+    } catch (err) {
+      errEl.textContent = err.message || "密碼錯誤，請確認教師評分密碼。";
+      errEl.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "驗證並進入評分";
+    }
   });
 
   document.getElementById("teacher-logout-btn").addEventListener("click", () => {
     activeTeacher = null;
+    signOutTeacherSession();
+    lockResultsBackend();
+    revealWorkspace.classList.add("hidden");
+    revealLoginCard.classList.remove("hidden");
     teacherTargetSelect.value = "";
     teacherSubmitBtn.disabled = true;
     document.getElementById("teacher-auth-badge").textContent = "🔒 尚未驗證";
     teacherWorkspace.classList.add("hidden");
     teacherLoginCard.classList.remove("hidden");
+    pollServerState(true);
   });
 
   function populateTeacherTeams() {
@@ -1308,8 +1536,8 @@
       `<option value="">-- 請選擇要評分的組別 --</option>` +
       state.teams
         .map((t) => {
-          const done = myScores[t.id] ? ` ✓ (${myScores[t.id].total}分)` : "";
-          return `<option value="${t.id}">${escapeHtml(t.name)}${done}</option>`;
+          const done = myScores[t.id] ? ` ✓ (${safeScore(myScores[t.id].total)}分)` : "";
+          return `<option value="${safeNum(t.id)}">${escapeHtml(t.name)}${done}</option>`;
         })
         .join("");
 
@@ -1321,9 +1549,9 @@
         const rec = myScores[t.id];
         const isActive = Number(teacherTargetSelect.value) === t.id;
         return `
-          <button type="button" class="team-chip ${rec ? "scored" : ""} ${isActive ? "active" : ""}" data-team="${t.id}">
+          <button type="button" class="team-chip ${rec ? "scored" : ""} ${isActive ? "active" : ""}" data-team="${safeNum(t.id)}">
             <strong>${escapeHtml(t.name)}</strong>
-            <span class="team-chip-status">${rec ? `已評 ${rec.total} 分` : "待評分"}</span>
+            <span class="team-chip-status">${rec ? `已評 ${safeScore(rec.total)} 分` : "待評分"}</span>
           </button>
         `;
       })
@@ -1383,10 +1611,10 @@
         <div class="history-item">
           <div class="history-top">
             <span>${escapeHtml(getTeamName(tid))}</span>
-            <span class="history-score">${rec.total} 分</span>
+            <span class="history-score">${safeScore(rec.total)} 分</span>
           </div>
           <div class="history-meta">
-            難度 ${rec.scores.difficulty} · 色彩 ${rec.scores.color} · 整體 ${rec.scores.overall} · 創意 ${rec.scores.creativity}
+            難度 ${safeCriterion(rec.scores?.difficulty)} · 色彩 ${safeCriterion(rec.scores?.color)} · 整體 ${safeCriterion(rec.scores?.overall)} · 創意 ${safeCriterion(rec.scores?.creativity)}
           </div>
           ${rec.comment ? `<div class="history-meta mt-xs">評語：${escapeHtml(rec.comment)}</div>` : ""}
         </div>
@@ -1417,7 +1645,6 @@
         await apiPost("/api/score/teacher", {
           teacherName: activeTeacher,
           teamId: tid,
-          password: TEACHER_PASSWORD,
           record,
         });
         handleTeacherTargetChange();
@@ -1456,23 +1683,35 @@
     document.getElementById("results-password").value = "";
   }
 
-  document.getElementById("results-login-form").addEventListener("submit", (e) => {
+  document.getElementById("results-login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const pwd = document.getElementById("results-password").value;
     const errEl = document.getElementById("results-login-error");
-    if (pwd !== TEACHER_PASSWORD) {
-      errEl.textContent = "密碼錯誤，請輸入正確的教師後台密碼。";
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    submitBtn.textContent = "伺服器驗證中...";
+    try {
+      await signInTeacherWithFirebase(pwd);
+      errEl.classList.add("hidden");
+      document.getElementById("results-password").value = "";
+      await pollServerState(true);
+      unlockResultsBackend();
+      showToast("已通過伺服器驗證並解鎖教師後台", "success");
+    } catch (err) {
+      errEl.textContent = err.message || "密碼錯誤，請輸入正確的教師後台密碼。";
       errEl.classList.remove("hidden");
-      return;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "解鎖教師後台";
     }
-    errEl.classList.add("hidden");
-    document.getElementById("results-password").value = "";
-    unlockResultsBackend();
-    showToast("已解鎖教師後台（成績總覽與揭曉系統）", "success");
   });
 
   document.getElementById("results-lock-btn").addEventListener("click", () => {
     lockResultsBackend();
+    if (!activeTeacher) {
+      signOutTeacherSession();
+      pollServerState(true);
+    }
     showToast("已鎖定教師後台", "info");
   });
 
@@ -1504,12 +1743,12 @@
     });
     const studentAvg =
       studentList.length > 0
-        ? studentList.reduce((acc, r) => acc + r.total, 0) / studentList.length
+        ? studentList.reduce((acc, r) => acc + safeScore(r.total), 0) / studentList.length
         : null;
 
     // AI 美感評分
     const aiRec = state.aiScores[teamId] || null;
-    const aiScore = aiRec ? aiRec.total : null;
+    const aiScore = aiRec ? safeScore(aiRec.total) : null;
 
     // 教師評分平均
     const teacherList = [];
@@ -1520,7 +1759,7 @@
     });
     const teacherAvg =
       teacherList.length > 0
-        ? teacherList.reduce((acc, r) => acc + r.total, 0) / teacherList.length
+        ? teacherList.reduce((acc, r) => acc + safeScore(r.total), 0) / teacherList.length
         : null;
 
     const weightedTotal =
@@ -1550,8 +1789,8 @@
       .map(
         (t) => `
       <div>
-        <label class="field-label" for="edit-team-${t.id}">組別 ${t.id}</label>
-        <input type="text" id="edit-team-${t.id}" class="text-input" value="${escapeHtml(t.name)}" data-team-id="${t.id}" />
+        <label class="field-label" for="edit-team-${safeNum(t.id)}">組別 ${safeNum(t.id)}</label>
+        <input type="text" id="edit-team-${safeNum(t.id)}" class="text-input" value="${escapeHtml(t.name)}" data-team-id="${safeNum(t.id)}" />
       </div>
     `
       )
@@ -1614,14 +1853,14 @@
         const aiText = s.aiScore !== null ? `${s.aiScore.toFixed(1)}` : "待評分";
         const tcText = s.teacherAvg !== null ? `${s.teacherAvg.toFixed(1)} (${s.teacherList.length}位)` : "待評分";
         return `
-          <tr data-team-id="${s.teamId}">
-            <td><strong>#${s.rank}</strong></td>
-            <td><span class="award-badge ${s.award.badgeClass}">${s.award.label}</span></td>
+          <tr data-team-id="${safeNum(s.teamId)}">
+            <td><strong>#${safeNum(s.rank)}</strong></td>
+            <td><span class="award-badge ${escapeHtml(s.award.badgeClass)}">${escapeHtml(s.award.label)}</span></td>
             <td><strong>${escapeHtml(s.name)}</strong></td>
-            <td>${stText}</td>
-            <td>${aiText}</td>
-            <td>${tcText}</td>
-            <td class="score-cell-main">${s.weightedTotal.toFixed(2)}</td>
+            <td>${escapeHtml(stText)}</td>
+            <td>${escapeHtml(aiText)}</td>
+            <td>${escapeHtml(tcText)}</td>
+            <td class="score-cell-main">${safeNum(s.weightedTotal).toFixed(2)}</td>
             <td>
               <span class="status-pill ${s.isComplete ? "status-complete" : "status-partial"}">
                 ${s.isComplete ? "已完成" : "評分中"}
@@ -1926,26 +2165,38 @@
 
   let isRevealingAnim = false;
 
-  document.getElementById("reveal-login-form").addEventListener("submit", (e) => {
+  document.getElementById("reveal-login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const pwd = document.getElementById("reveal-password").value;
     const errEl = document.getElementById("reveal-login-error");
-    if (pwd !== TEACHER_PASSWORD) {
-      errEl.textContent = "密碼錯誤，請輸入正確的教師密碼。";
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    submitBtn.textContent = "伺服器驗證中...";
+    try {
+      await signInTeacherWithFirebase(pwd);
+      errEl.classList.add("hidden");
+      document.getElementById("reveal-password").value = "";
+      await pollServerState(true);
+      revealLoginCard.classList.add("hidden");
+      revealWorkspace.classList.remove("hidden");
+      showToast("已通過伺服器驗證，進入獨立成績揭曉專區（防暴雷模式）", "success");
+    } catch (err) {
+      errEl.textContent = err.message || "密碼錯誤，請輸入正確的教師密碼。";
       errEl.classList.remove("hidden");
-      return;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "驗證並進入成績揭曉";
     }
-    errEl.classList.add("hidden");
-    document.getElementById("reveal-password").value = "";
-    revealLoginCard.classList.add("hidden");
-    revealWorkspace.classList.remove("hidden");
-    showToast("已進入獨立成績揭曉專區（防暴雷模式）", "success");
   });
 
   document.getElementById("reveal-lock-btn").addEventListener("click", () => {
     revealWorkspace.classList.add("hidden");
     revealLoginCard.classList.remove("hidden");
     document.getElementById("reveal-password").value = "";
+    if (!activeTeacher && !isBackendUnlocked) {
+      signOutTeacherSession();
+      pollServerState(true);
+    }
     showToast("已鎖定成績揭曉系統", "info");
   });
 
@@ -2076,8 +2327,8 @@
     const renderTick = () => {
       contentEl.innerHTML = `
         <p class="reveal-prompt-emoji">✨</p>
-        <div class="reveal-winner-rank">${headlineText}</div>
-        <div class="reveal-winner-score" style="font-size:32px;margin-top:6px;">${remain}</div>
+        <div class="reveal-winner-rank">${escapeHtml(headlineText)}</div>
+        <div class="reveal-winner-score" style="font-size:32px;margin-top:6px;">${safeNum(remain)}</div>
       `;
     };
     renderTick();
@@ -2175,33 +2426,34 @@
     const s = computeTeamSummary(teamId);
     document.getElementById("modal-title").textContent = `${s.name} — 評分明細`;
 
+    const safeThumb = s.aiRec ? safeImageDataUrl(s.aiRec.thumbnail) : "";
     const body = document.getElementById("modal-body");
     body.innerHTML = `
       <div class="total-preview-box">
         <span>加權總分（學生20% + AI20% + 教師60%）</span>
-        <strong>${s.weightedTotal.toFixed(2)} 分</strong>
+        <strong>${safeNum(s.weightedTotal).toFixed(2)} 分</strong>
       </div>
 
       <div class="detail-section">
-        <h4>🎓 學生互評（平均：${s.studentAvg !== null ? s.studentAvg.toFixed(2) : "尚無"}）</h4>
+        <h4>🎓 學生互評（平均：${s.studentAvg !== null ? safeNum(s.studentAvg).toFixed(2) : "尚無"}）</h4>
         ${
           s.studentList.length === 0
             ? `<p class="hint-text">尚無其他組別評分</p>`
             : s.studentList
                 .map(
-                  (r) => `<p class="hint-text">• ${escapeHtml(getTeamName(r.fromId))}：<strong>${r.total} 分</strong>${r.comment ? ` — ${escapeHtml(r.comment)}` : ""}</p>`
+                  (r) => `<p class="hint-text">• ${escapeHtml(getTeamName(r.fromId))}：<strong>${safeScore(r.total)} 分</strong>${r.comment ? ` — ${escapeHtml(r.comment)}` : ""}</p>`
                 )
                 .join("")
         }
       </div>
 
       <div class="detail-section">
-        <h4>✨ AI 美感評分（${s.aiScore !== null ? `${s.aiScore} 分 · ${escapeHtml(s.aiRec.mode)}` : "尚未評分"}）</h4>
+        <h4>✨ AI 美感評分（${s.aiScore !== null ? `${safeScore(s.aiScore)} 分 · ${escapeHtml(s.aiRec.mode)}` : "尚未評分"}）</h4>
         ${
           s.aiRec
             ? `
-              ${s.aiRec.thumbnail ? `<img src="${s.aiRec.thumbnail}" alt="作品縮圖" style="max-height:150px;border-radius:10px;margin-bottom:8px;" />` : ""}
-              <p class="hint-text">難度 ${s.aiRec.scores.difficulty} · 色彩 ${s.aiRec.scores.color} · 整體 ${s.aiRec.scores.overall} · 創意 ${s.aiRec.scores.creativity}</p>
+              ${safeThumb ? `<img src="${safeThumb}" alt="作品縮圖" style="max-height:150px;border-radius:10px;margin-bottom:8px;" />` : ""}
+              <p class="hint-text">難度 ${safeCriterion(s.aiRec.scores?.difficulty)} · 色彩 ${safeCriterion(s.aiRec.scores?.color)} · 整體 ${safeCriterion(s.aiRec.scores?.overall)} · 創意 ${safeCriterion(s.aiRec.scores?.creativity)}</p>
               <p style="font-size:13px;margin:6px 0 0;">${escapeHtml(s.aiRec.comment)}</p>
             `
             : `<p class="hint-text">尚未上傳照片進行 AI 評分</p>`
@@ -2209,13 +2461,13 @@
       </div>
 
       <div class="detail-section">
-        <h4>👩‍🏫 教師評分（平均：${s.teacherAvg !== null ? s.teacherAvg.toFixed(2) : "尚無"}）</h4>
+        <h4>👩‍🏫 教師評分（平均：${s.teacherAvg !== null ? safeNum(s.teacherAvg).toFixed(2) : "尚無"}）</h4>
         ${
           s.teacherList.length === 0
             ? `<p class="hint-text">尚無教師評分</p>`
             : s.teacherList
                 .map(
-                  (r) => `<p class="hint-text">• ${escapeHtml(r.teacherName)}：<strong>${r.total} 分</strong>（難度${r.scores.difficulty}/色彩${r.scores.color}/整體${r.scores.overall}/創意${r.scores.creativity}）${r.comment ? ` — ${escapeHtml(r.comment)}` : ""}</p>`
+                  (r) => `<p class="hint-text">• ${escapeHtml(r.teacherName)}：<strong>${safeScore(r.total)} 分</strong>（難度${safeCriterion(r.scores?.difficulty)}/色彩${safeCriterion(r.scores?.color)}/整體${safeCriterion(r.scores?.overall)}/創意${safeCriterion(r.scores?.creativity)}）${r.comment ? ` — ${escapeHtml(r.comment)}` : ""}</p>`
                 )
                 .join("")
         }
@@ -2319,15 +2571,17 @@
   });
 
   document.getElementById("reset-data-btn").addEventListener("click", async () => {
-    const pwd = prompt("重設所有評分資料需要教師密碼，請輸入密碼：");
+    const pwd = prompt("重設所有評分資料需要教師密碼（伺服器端驗證），請輸入密碼：");
     if (pwd === null) return;
-    if (pwd !== TEACHER_PASSWORD) {
-      showToast("密碼錯誤，無法重設資料", "error");
+    try {
+      await signInTeacherWithFirebase(pwd);
+    } catch (err) {
+      showToast(err.message || "密碼錯誤，無法重設資料", "error");
       return;
     }
     if (isLiveBackend) {
       try {
-        await apiPost("/api/reset", { password: pwd });
+        await apiPost("/api/reset", {});
         showToast("已重設後臺所有競賽評分資料", "info");
         return;
       } catch (err) {
