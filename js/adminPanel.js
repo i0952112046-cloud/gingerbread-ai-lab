@@ -14,7 +14,7 @@ const DEFAULT_PASS = 'teacher888';
 let cloudAvailable = false;
 let cloudChecked = false;
 let activeAdminPass = '';
-let cloudAiState = { ready: false, source: 'none', model: 'gemini-2.5-flash' };
+let cloudAiState = { ready: false, source: 'none', model: 'gemini-flash-latest' };
 
 // --- IndexedDB 本機大容量報告儲存（離線／本機預覽備援）---
 const IDB_NAME = 'gingerbread_reports_db_v1';
@@ -157,7 +157,7 @@ export async function fetchAdminAiConfig() {
   }
 }
 
-export async function saveAdminAiConfig({ apiKey = '', model = 'gemini-2.5-flash', clearKey = false }) {
+export async function saveAdminAiConfig({ apiKey = '', model = 'gemini-flash-latest', clearKey = false }) {
   await initCloudConnection();
   if (!cloudAvailable || !activeAdminPass) {
     return { ok: false, error: '目前為本機預覽模式，推上 Netlify 後即可雲端儲存全班共用 AI Key' };

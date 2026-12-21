@@ -12,7 +12,7 @@ import {
 } from '../../js/blueprintSchema.js';
 
 const DEFAULT_ADMIN_PASSWORD = 'teacher888';
-const DEFAULT_AI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_AI_MODEL = 'gemini-flash-latest';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
 const DEFAULT_COURSE_CONFIG = {
@@ -201,11 +201,13 @@ export default async (req, context) => {
           })
         : new GoogleGenAI({});
 
-      const modelCandidates = [aiStatus.model, 'gemini-2.5-flash', 'gemini-2.0-flash']
-        .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+      const modelCandidates = aiStatus.hasTeacherKey
+        ? [aiStatus.model, 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3-flash-preview']
+        : [aiStatus.model, 'gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview'];
+      const uniqueModels = modelCandidates.filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
-      let lastErr = null;
-      for (const tryModel of modelCandidates) {
+      const errLogs = [];
+      for (const tryModel of uniqueModels) {
         try {
           const response = await client.models.generateContent({
             model: tryModel,
@@ -235,14 +237,15 @@ export default async (req, context) => {
             parsed
           });
         } catch (err) {
-          lastErr = err;
-          console.warn(`[api.mjs] Model ${tryModel} failed:`, err?.message || err);
+          const msg = err?.message || String(err);
+          errLogs.push(`${tryModel}: ${msg.slice(0, 140)}`);
+          console.warn(`[api.mjs] Model ${tryModel} failed:`, msg);
         }
       }
 
       return jsonResp({
         ok: false,
-        error: `雲端多模態 AI 呼叫失敗：${lastErr?.message || '未知錯誤'}`
+        error: `雲端多模態 AI 呼叫失敗：${errLogs.join(' | ')}`
       }, 502);
     }
 
