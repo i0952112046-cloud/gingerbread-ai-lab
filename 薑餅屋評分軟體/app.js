@@ -1790,7 +1790,7 @@
       });
     }
 
-    // 第二段：揭曉瞬間的華麗交響頒獎樂
+    // 第二段：揭曉瞬間的華麗交響頒獎樂（第 1、2、3 名各自專屬不同調性與旋律！）
     function playAwardTheme(level = "standard") {
       if (!revealSoundCheckbox || !revealSoundCheckbox.checked) return;
       const audioCtx = getCtx();
@@ -1798,22 +1798,21 @@
       stopAll();
       const now = audioCtx.currentTime;
 
-      if (level === "grand") {
-        // 🥇 冠軍：盛大金馬典禮交響主題（C Major 輝煌進行曲 ~5.2 秒）
-        playSoftTimpani(audioCtx, 130.81, now, 0.22);
-        playSoftTimpani(audioCtx, 196.0, now + 1.5, 0.18);
-        playSoftTimpani(audioCtx, 130.81, now + 3.0, 0.24);
+      if (level === "rank1" || level === "grand") {
+        // 🥇 第一名（冠軍）：C 大調盛大金馬壓軸交響主題（~5.6 秒）
+        playSoftTimpani(audioCtx, 130.81, now, 0.24);
+        playSoftTimpani(audioCtx, 196.0, now + 1.5, 0.20);
+        playSoftTimpani(audioCtx, 130.81, now + 3.0, 0.22);
+        playSoftTimpani(audioCtx, 130.81, now + 4.0, 0.26);
 
-        // 4 組交響弦樂和弦進行：C -> G/B -> F -> C
         const chords = [
           { t: 0.0, dur: 1.5, notes: [130.81, 261.63, 329.63, 392.0] },
           { t: 1.45, dur: 1.55, notes: [123.47, 246.94, 293.66, 392.0] },
           { t: 2.95, dur: 1.1, notes: [174.61, 261.63, 349.23, 440.0] },
-          { t: 4.0, dur: 1.8, notes: [130.81, 261.63, 329.63, 392.0, 523.25] },
+          { t: 4.0, dur: 1.9, notes: [130.81, 261.63, 329.63, 392.0, 523.25] },
         ];
-        chords.forEach((c) => c.notes.forEach((f) => playWarmPad(audioCtx, f, now + c.t, c.dur, 0.065)));
+        chords.forEach((c) => c.notes.forEach((f) => playWarmPad(audioCtx, f, now + c.t, c.dur, 0.068)));
 
-        // 主旋律（溫潤交響號角＋鋼片琴雙層）
         const melody = [
           [523.25, 0.0, 0.45],  // C5
           [659.25, 0.45, 0.45], // E5
@@ -1823,40 +1822,70 @@
           [659.25, 2.40, 0.55], // E5
           [698.46, 2.95, 0.50], // F5
           [783.99, 3.45, 0.55], // G5
-          [1046.5, 4.00, 1.75], // C6
+          [1046.5, 4.00, 1.85], // C6
         ];
         melody.forEach(([f, dt, dur]) => {
-          playWarmPad(audioCtx, f, now + dt, dur + 0.15, 0.10);
-          playHarpNote(audioCtx, f, now + dt, dur + 0.6, 0.09);
+          playWarmPad(audioCtx, f, now + dt, dur + 0.15, 0.105);
+          playHarpNote(audioCtx, f, now + dt, dur + 0.6, 0.095);
         });
 
-        // 華麗金色豎琴滑音收尾
         [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, idx) => {
-          playHarpNote(audioCtx, f, now + 4.05 + idx * 0.08, 1.6, 0.075);
+          playHarpNote(audioCtx, f, now + 4.05 + idx * 0.08, 1.7, 0.08);
         });
-      } else if (level === "podium") {
-        // 🥈🥉 亞軍／季軍：優雅典禮交響樂（~4.0 秒）
-        playSoftTimpani(audioCtx, 130.81, now, 0.19);
-        playSoftTimpani(audioCtx, 130.81, now + 2.2, 0.19);
+      } else if (level === "rank2") {
+        // 🥈 第二名（亞軍）：G 大調昂揚榮耀銀牌樂章（~4.5 秒）
+        playSoftTimpani(audioCtx, 98.0, now, 0.20);
+        playSoftTimpani(audioCtx, 146.83, now + 1.5, 0.17);
+        playSoftTimpani(audioCtx, 98.0, now + 2.8, 0.21);
 
         const chords = [
-          { t: 0.0, dur: 1.2, notes: [130.81, 261.63, 329.63, 392.0] },
-          { t: 1.15, dur: 1.1, notes: [174.61, 261.63, 349.23, 440.0] },
-          { t: 2.2, dur: 1.8, notes: [130.81, 261.63, 329.63, 392.0, 523.25] },
+          { t: 0.0, dur: 1.5, notes: [196.0, 246.94, 293.66, 392.0] },    // G
+          { t: 1.45, dur: 1.4, notes: [146.83, 220.0, 293.66, 369.99] },  // D
+          { t: 2.8, dur: 1.8, notes: [196.0, 246.94, 293.66, 392.0, 493.88] }, // G
         ];
         chords.forEach((c) => c.notes.forEach((f) => playWarmPad(audioCtx, f, now + c.t, c.dur, 0.065)));
 
         const melody = [
-          [523.25, 0.0, 0.40],
-          [659.25, 0.40, 0.40],
-          [783.99, 0.80, 0.45],
-          [880.00, 1.25, 0.45],
-          [783.99, 1.70, 0.50],
-          [1046.5, 2.20, 1.65],
+          [587.33, 0.0, 0.35],  // D5
+          [783.99, 0.35, 0.35], // G5
+          [880.00, 0.70, 0.35], // A5
+          [987.77, 1.05, 0.45], // B5
+          [1174.66, 1.50, 0.45], // D6
+          [1046.5, 1.95, 0.40], // C6
+          [987.77, 2.35, 0.45], // B5
+          [1174.66, 2.80, 1.65], // D6
         ];
         melody.forEach(([f, dt, dur]) => {
-          playWarmPad(audioCtx, f, now + dt, dur + 0.1, 0.095);
-          playHarpNote(audioCtx, f, now + dt, dur + 0.5, 0.085);
+          playWarmPad(audioCtx, f, now + dt, dur + 0.12, 0.092);
+          playHarpNote(audioCtx, f, now + dt, dur + 0.55, 0.09);
+        });
+
+        [783.99, 987.77, 1174.66, 1567.98].forEach((f, idx) => {
+          playHarpNote(audioCtx, f, now + 2.85 + idx * 0.09, 1.3, 0.07);
+        });
+      } else if (level === "rank3") {
+        // 🥉 第三名（季軍）：F 大調優雅溫暖銅牌樂章（~3.9 秒）
+        playSoftTimpani(audioCtx, 87.31, now, 0.18);
+        playSoftTimpani(audioCtx, 130.81, now + 1.8, 0.16);
+
+        const chords = [
+          { t: 0.0, dur: 1.3, notes: [174.61, 220.0, 261.63, 349.23] },   // F
+          { t: 1.25, dur: 1.0, notes: [233.08, 293.66, 349.23] },         // Bb
+          { t: 2.2, dur: 1.7, notes: [174.61, 220.0, 261.63, 349.23, 440.0] }, // F
+        ];
+        chords.forEach((c) => c.notes.forEach((f) => playWarmPad(audioCtx, f, now + c.t, c.dur, 0.062)));
+
+        const melody = [
+          [698.46, 0.0, 0.42],  // F5
+          [783.99, 0.42, 0.38], // G5
+          [880.00, 0.80, 0.45], // A5
+          [1046.5, 1.25, 0.50], // C6
+          [932.33, 1.75, 0.45], // Bb5
+          [880.00, 2.20, 1.55], // A5
+        ];
+        melody.forEach(([f, dt, dur]) => {
+          playHarpNote(audioCtx, f, now + dt, dur + 0.55, 0.095);
+          playWarmPad(audioCtx, f, now + dt, dur + 0.1, 0.08);
         });
       } else {
         // 🎖️🌟 佳作／優勝：溫馨明快頒獎樂（~3.2 秒）
@@ -2063,11 +2092,14 @@
       isRevealingAnim = false;
       renderRevealState([item]);
       if (item.rank === 1) {
-        CeremonyAudio.playAwardTheme("grand");
+        CeremonyAudio.playAwardTheme("rank1");
         launchConfetti(100);
-      } else if (item.rank <= 3) {
-        CeremonyAudio.playAwardTheme("podium");
-        launchConfetti(55);
+      } else if (item.rank === 2) {
+        CeremonyAudio.playAwardTheme("rank2");
+        launchConfetti(65);
+      } else if (item.rank === 3) {
+        CeremonyAudio.playAwardTheme("rank3");
+        launchConfetti(45);
       } else {
         CeremonyAudio.playAwardTheme("standard");
         launchConfetti(25);
@@ -2094,7 +2126,7 @@
       revealedCount = idx;
       isRevealingAnim = false;
       renderRevealState(batch);
-      CeremonyAudio.playAwardTheme("podium");
+      CeremonyAudio.playAwardTheme("standard");
       launchConfetti(45);
     });
   }
