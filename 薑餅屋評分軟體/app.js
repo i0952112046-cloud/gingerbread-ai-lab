@@ -961,7 +961,7 @@
 請用親切具體像真人評審的繁體中文撰寫約 80~120 字的 comment 總評，嚴格只回傳 JSON：
 {"difficulty": 18, "color": 19, "overall": 18, "creativity": 17, "comment": "..."}`;
 
-    const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    const modelsToTry = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite"];
     let json = null;
     let lastError = "";
 
