@@ -12,7 +12,7 @@ import {
 } from '../../js/blueprintSchema.js';
 
 const DEFAULT_ADMIN_PASSWORD = 'teacher888';
-const DEFAULT_AI_MODEL = 'gemini-flash-latest';
+const DEFAULT_AI_MODEL = 'gemini-3.8-flash';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
 const DEFAULT_COURSE_CONFIG = {
@@ -202,8 +202,8 @@ export default async (req, context) => {
         : new GoogleGenAI({});
 
       const modelCandidates = aiStatus.hasTeacherKey
-        ? [aiStatus.model, 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3-flash-preview']
-        : [aiStatus.model, 'gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview'];
+        ? [aiStatus.model, 'gemini-2.5-flash', 'gemini-flash-latest']
+        : ['gemini-3.8-flash', aiStatus.model, 'gemini-flash-latest', 'gemini-3.5-flash'];
       const uniqueModels = modelCandidates.filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
       const errLogs = [];

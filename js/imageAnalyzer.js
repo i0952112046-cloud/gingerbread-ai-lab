@@ -308,7 +308,7 @@ function analyzeImageLocally(img) {
   let lowerDiagPos = 0, lowerDiagNeg = 0, lowerVertEnergy = 0;
 
   // 輔助色彩與亮度特徵（辨識中正紀念堂藍瓦屋頂、燈塔頂部強光、雪白冰屋圓頂）
-  let topBluePixels = 0, topTotalPixels = 0, topBrightCenter = 0;
+  let topBluePixels = 0, topTotalPixels = 0, topBrightCenter = 0, topSnowPixels = 0;
 
   const roiX0 = Math.floor(minX + boxW * 0.06);
   const roiX1 = Math.ceil(maxX - boxW * 0.06);
@@ -325,6 +325,7 @@ function analyzeImageLocally(img) {
         const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
         if (b > r * 1.25 && b > 65 && b > g * 1.05) topBluePixels++;
         if (Math.abs(x - (minX + boxW * 0.5)) < boxW * 0.16 && r > 225 && g > 200) topBrightCenter++;
+        if (r > 185 && g > 178 && b > 170 && Math.abs(r - b) < 28) topSnowPixels++;
       }
 
       const mag = magArr[i];
@@ -377,6 +378,7 @@ function analyzeImageLocally(img) {
   const topRatio = topSpan / Math.max(0.25, midSpan);
   const blueTopRatio = topBluePixels / Math.max(1, topTotalPixels);
   const brightCenterRatio = topBrightCenter / Math.max(1, topTotalPixels);
+  const snowTopRatio = topSnowPixels / Math.max(1, topTotalPixels);
 
   const avgSlopeDeg = totalDiagEnergy > 0 ? Math.round(weightedSlopeDeg / totalDiagEnergy) : 0;
   const minSide = Math.min(diagPosEnergy, diagNegEnergy);
@@ -400,6 +402,9 @@ function analyzeImageLocally(img) {
   if (blueTopRatio >= 0.045) {
     roofType = 'pagoda';
     roofReason = '偵測到頂部藍瓦多層飛簷特徵，自動判別為東方亭台／紀念堂建築';
+  } else if (snowTopRatio >= 0.28 && topSpan < midSpan * 0.85 && botSpan >= midSpan * 0.88 && aspect <= 1.05) {
+    roofType = 'igloo';
+    roofReason = '偵測到半球形雪白圓頂與寬廣拱殼輪廓，自動判別為極地圓頂冰屋';
   } else if (botSpan < midSpan * 0.76 && topSpan < midSpan * 0.72 && midSpan > 0.65) {
     roofType = 'geodesic';
     roofReason = '偵測到中段膨脹、上下收斂之球體多面體輪廓，自動判別為幾何多面體球屋';
@@ -606,8 +611,8 @@ export async function analyzeUploadedImage(dataUrl) {
     }
   }
 
-  // 嘗試 Netlify 雲端全班共用多模態 AI（學生免 Key！）
-  await initCloudConnection();
+  // 嘗試 Netlify 雲端全班共用多模態 AI（若先前冷啟動失敗則主動重試一次連線！）
+  await initCloudConnection(true);
   const cloudAi = getCloudAiStatus();
   if (cloudAi.ready) {
     try {

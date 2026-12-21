@@ -14,7 +14,7 @@ const DEFAULT_PASS = 'teacher888';
 let cloudAvailable = false;
 let cloudChecked = false;
 let activeAdminPass = '';
-let cloudAiState = { ready: false, source: 'none', model: 'gemini-flash-latest' };
+let cloudAiState = { ready: false, source: 'none', model: 'gemini-3.8-flash' };
 
 // --- IndexedDB 本機大容量報告儲存（離線／本機預覽備援）---
 const IDB_NAME = 'gingerbread_reports_db_v1';
@@ -94,11 +94,11 @@ export function getCloudAiStatus() {
 }
 
 export async function initCloudConnection(forceRefresh = false) {
-  if (cloudChecked && !forceRefresh) return cloudAvailable;
+  if (cloudChecked && cloudAvailable && !forceRefresh) return cloudAvailable;
   cloudChecked = true;
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const timer = setTimeout(() => ctrl.abort(), 6500);
     const res = await fetch('/api/health', { signal: ctrl.signal, cache: 'no-store' });
     clearTimeout(timer);
     if (res.ok) {
@@ -107,12 +107,12 @@ export async function initCloudConnection(forceRefresh = false) {
       cloudAiState = {
         ready: Boolean(json?.aiCloudReady),
         source: json?.aiSource || 'none',
-        model: json?.aiModel || 'gemini-2.5-flash'
+        model: json?.aiModel || 'gemini-3.8-flash'
       };
     }
   } catch {
     cloudAvailable = false;
-    cloudAiState = { ready: false, source: 'none', model: 'gemini-2.5-flash' };
+    cloudAiState = { ready: false, source: 'none', model: 'gemini-3.8-flash' };
   }
 
   // 若雲端已啟用，主動同步老師在雲端設定的課程規範給所有學生手機！

@@ -511,7 +511,8 @@ async function processImageDataUrl(dataUrl, presetOverride = null) {
         : `✨ Gemini AI 判別：${detectedRoofName}`;
     } else if (result.modeUsed === 'local_fallback') {
       $('visionBadge').textContent = `智慧辨識：${detectedRoofName}（離線備援）`;
-      showToast('雲端 AI 暫時無回應，已自動改用內建引擎完成辨識！', 3800);
+      const reason = result.fallbackReason ? `（${String(result.fallbackReason).slice(0, 60)}）` : '';
+      showToast(`雲端 AI 暫時無回應${reason}，已改用內建引擎完成辨識！`, 4200);
     } else {
       $('visionBadge').textContent = `✓ AI 自動判別造型：${detectedRoofName}`;
     }
