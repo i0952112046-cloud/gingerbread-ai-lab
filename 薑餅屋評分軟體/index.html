@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261222c" />
+  <link rel="stylesheet" href="styles.css?v=20261222d" />
 </head>
 <body>
   <div class="bg-decor" aria-hidden="true"></div>
@@ -90,11 +90,16 @@
             <option value="">-- 請先選擇自己的組別 --</option>
           </select>
 
+          <div id="student-qr-quick-row" class="mt-sm">
+            <button type="button" id="student-scan-qr-btn" class="btn btn-outline btn-full">📷 掃描本組 QR Code 快速登入（免選組、免打碼）</button>
+          </div>
+
           <div id="student-code-box" class="code-verify-box mt-md hidden">
-            <label class="field-label" for="student-team-code">輸入本組 6 碼專屬代碼（防冒充驗證，向老師領取或掃 QR Code 自動帶入）</label>
+            <label class="field-label" for="student-team-code">輸入本組 6 碼專屬代碼（防冒充驗證，向老師領取或點右側掃碼）</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input type="text" id="student-team-code" class="text-input code-input" style="flex:1;min-width:150px;" maxlength="8" placeholder="例如：K7M9P2" autocomplete="off" spellcheck="false" />
+              <input type="text" id="student-team-code" class="text-input code-input" style="flex:1;min-width:140px;" maxlength="8" placeholder="例如：K7M9P2" autocomplete="off" spellcheck="false" />
               <button type="button" id="student-verify-code-btn" class="btn btn-primary">🔑 驗證身分</button>
+              <button type="button" id="student-scan-qr-inline-btn" class="btn btn-outline">📷 掃碼</button>
             </div>
             <p id="student-code-error" class="error-text mt-xs hidden"></p>
           </div>
@@ -684,10 +689,34 @@
     </div>
   </div>
 
+  <!-- 學生掃描 QR Code 視窗（支援 iPhone Safari / Android Chrome，含拍照備援） -->
+  <div id="qr-scanner-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="qr-modal-title">
+    <div class="modal-backdrop" id="qr-modal-backdrop"></div>
+    <div class="modal-content card qr-modal-card">
+      <div class="modal-header">
+        <h3 id="qr-modal-title">📷 掃描本組專屬 QR Code</h3>
+        <button type="button" id="qr-modal-close-btn" class="btn-icon" aria-label="關閉">✕</button>
+      </div>
+      <div class="qr-viewport-wrap">
+        <video id="qr-video" class="qr-video" playsinline muted autoplay></video>
+        <div class="qr-reticle" aria-hidden="true"></div>
+      </div>
+      <p id="qr-scanner-status" class="hint-text mt-sm" style="text-align:center;">正在啟動相機，請對準老師發的 QR Code 小卡...</p>
+      <div class="qr-modal-actions mt-md">
+        <label class="btn btn-outline btn-full file-btn" for="qr-photo-fallback-input">
+          🖼️ 相機打不開？改用拍照／選照片辨識 QR
+          <input type="file" id="qr-photo-fallback-input" accept="image/*" capture="environment" hidden />
+        </label>
+        <button type="button" id="qr-modal-cancel-btn" class="btn btn-outline btn-full mt-xs">✕ 關閉並改手動輸入 6 碼</button>
+      </div>
+      <canvas id="qr-scan-canvas" hidden></canvas>
+    </div>
+  </div>
+
   <!-- Toast 通知 -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <canvas id="ai-analysis-canvas" hidden></canvas>
-  <script src="app.js?v=20261222c"></script>
+  <script src="app.js?v=20261222d"></script>
 </body>
 </html>

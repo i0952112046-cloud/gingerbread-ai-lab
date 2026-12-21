@@ -1629,3 +1629,44 @@ body.mobile-preview .nav-weight {
 body.mobile-preview .team-status-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+/* ==================== 學生 QR Code 掃描視窗 ==================== */
+.qr-modal-card {
+  max-width: 440px;
+}
+
+.qr-viewport-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #1a120d;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid var(--border);
+}
+
+.qr-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.qr-reticle {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 62%;
+  max-width: 210px;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  border: 3px solid rgba(251, 191, 36, 0.92);
+  border-radius: 16px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.36);
+  pointer-events: none;
+}
+
+.qr-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

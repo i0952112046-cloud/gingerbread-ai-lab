@@ -880,6 +880,8 @@
     verifiedStudentTeamCode = code;
     studentOwnSelect.value = String(idNum);
     studentOwnSelect.disabled = true;
+    const qrQuickRow = document.getElementById("student-qr-quick-row");
+    if (qrQuickRow) qrQuickRow.classList.add("hidden");
     studentCodeBox.classList.add("hidden");
     studentCodeError.classList.add("hidden");
     studentVerifiedLabel.textContent = `✅ 已驗證：【${getTeamName(idNum)}】`;
@@ -895,6 +897,8 @@
     studentOwnSelect.disabled = false;
     studentOwnSelect.value = "";
     studentTeamCodeInput.value = "";
+    const qrQuickRow = document.getElementById("student-qr-quick-row");
+    if (qrQuickRow) qrQuickRow.classList.remove("hidden");
     studentCodeBox.classList.add("hidden");
     studentCodeError.classList.add("hidden");
     studentVerifiedBanner.classList.add("hidden");
@@ -928,6 +932,262 @@
 
   document.getElementById("student-switch-team-btn").addEventListener("click", () => {
     resetStudentVerification();
+  });
+
+  // ==================== 學生 QR Code 相機掃描（支援 iPhone / Android + 拍照備援） ====================
+  const qrScannerModal = document.getElementById("qr-scanner-modal");
+  const qrVideo = document.getElementById("qr-video");
+  const qrStatusEl = document.getElementById("qr-scanner-status");
+  const qrScanCanvas = document.getElementById("qr-scan-canvas");
+  const qrPhotoFallbackInput = document.getElementById("qr-photo-fallback-input");
+  let qrStream = null;
+  let qrRafId = 0;
+  let qrTimerId = 0;
+  let qrScanActive = false;
+  let qrBarcodeDetector = null;
+  let jsQrLoadPromise = null;
+
+  function loadJsQrLibrary() {
+    if (typeof window.jsQR === "function") return Promise.resolve(window.jsQR);
+    if (jsQrLoadPromise) return jsQrLoadPromise;
+    jsQrLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js";
+      script.async = true;
+      script.onload = () => {
+        if (typeof window.jsQR === "function") resolve(window.jsQR);
+        else reject(new Error("QR 解碼模組載入失敗"));
+      };
+      script.onerror = () => {
+        jsQrLoadPromise = null;
+        reject(new Error("無法載入 QR 解碼模組，請檢查網路連線"));
+      };
+      document.head.appendChild(script);
+    });
+    return jsQrLoadPromise;
+  }
+
+  async function initQrDecoder() {
+    if (!qrBarcodeDetector && "BarcodeDetector" in window) {
+      try {
+        const supported = typeof window.BarcodeDetector.getSupportedFormats === "function"
+          ? await window.BarcodeDetector.getSupportedFormats()
+          : ["qr_code"];
+        if (supported.includes("qr_code")) {
+          qrBarcodeDetector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        }
+      } catch {
+        qrBarcodeDetector = null;
+      }
+    }
+    if (!qrBarcodeDetector) {
+      await loadJsQrLibrary();
+    }
+  }
+
+  async function decodeQrFromCanvas(canvas, attemptInverted = false) {
+    if (qrBarcodeDetector) {
+      try {
+        const hits = await qrBarcodeDetector.detect(canvas);
+        if (hits && hits.length > 0 && hits[0].rawValue) {
+          return String(hits[0].rawValue).trim();
+        }
+      } catch {}
+    }
+    if (typeof window.jsQR === "function") {
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const res = window.jsQR(imgData.data, canvas.width, canvas.height, {
+        inversionAttempts: attemptInverted ? "attemptBoth" : "dontInvert",
+      });
+      if (res && res.data) return String(res.data).trim();
+    }
+    return "";
+  }
+
+  function parseScannedTeamQr(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text) return null;
+    try {
+      const u = new URL(text);
+      const team = u.searchParams.get("team");
+      const code = (u.searchParams.get("code") || "").trim().toUpperCase();
+      if (team && /^[A-Z0-9]{4,10}$/.test(code)) {
+        return { teamId: Number(team), code };
+      }
+    } catch {}
+    const pairMatch = text.match(/team=(\d+).*?code=([A-Za-z0-9]{4,10})/i);
+    if (pairMatch) {
+      return { teamId: Number(pairMatch[1]), code: pairMatch[2].toUpperCase() };
+    }
+    const pureCode = text.toUpperCase();
+    if (/^[A-Z0-9]{4,10}$/.test(pureCode) && studentOwnSelect.value) {
+      return { teamId: Number(studentOwnSelect.value), code: pureCode };
+    }
+    return null;
+  }
+
+  function stopQrCamera() {
+    qrScanActive = false;
+    if (qrRafId) {
+      cancelAnimationFrame(qrRafId);
+      qrRafId = 0;
+    }
+    if (qrTimerId) {
+      clearTimeout(qrTimerId);
+      qrTimerId = 0;
+    }
+    if (qrStream) {
+      qrStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      qrStream = null;
+    }
+    if (qrVideo) {
+      qrVideo.srcObject = null;
+    }
+  }
+
+  function closeQrScannerModal() {
+    stopQrCamera();
+    if (qrScannerModal) qrScannerModal.classList.add("hidden");
+  }
+
+  async function applyDecodedQrText(rawText) {
+    const parsed = parseScannedTeamQr(rawText);
+    if (!parsed || !parsed.teamId || parsed.teamId < 1 || parsed.teamId > TEAM_COUNT) {
+      qrStatusEl.textContent = "偵測到非本競賽專用 QR Code，請對準老師發的組別 QR 小卡！";
+      return false;
+    }
+    closeQrScannerModal();
+    studentOwnSelect.value = String(parsed.teamId);
+    studentTeamCodeInput.value = parsed.code;
+    if (!activeFirebaseUrl) {
+      populateStudentTargetTeams(String(parsed.teamId));
+      handleStudentTargetChange();
+      showToast(`已透過 QR Code 選擇【${getTeamName(parsed.teamId)}】！`, "success");
+      return true;
+    }
+    try {
+      await verifyStudentTeamCode(parsed.teamId, parsed.code);
+      showToast(`📷 QR Code 掃描驗證成功！歡迎【${getTeamName(parsed.teamId)}】`, "success");
+      return true;
+    } catch (err) {
+      studentCodeBox.classList.remove("hidden");
+      studentCodeError.textContent = err.message || "掃描到的代碼已失效，請向老師確認最新代碼。";
+      studentCodeError.classList.remove("hidden");
+      showToast(err.message || "QR Code 代碼驗證失敗", "error");
+      return true;
+    }
+  }
+
+  async function qrScanLoop() {
+    if (!qrScanActive) return;
+    if (qrVideo.readyState >= 2 && qrVideo.videoWidth > 0 && qrVideo.videoHeight > 0) {
+      const targetW = Math.min(640, qrVideo.videoWidth);
+      const scale = targetW / qrVideo.videoWidth;
+      const targetH = Math.max(1, Math.round(qrVideo.videoHeight * scale));
+      qrScanCanvas.width = targetW;
+      qrScanCanvas.height = targetH;
+      const ctx = qrScanCanvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(qrVideo, 0, 0, targetW, targetH);
+      const decoded = await decodeQrFromCanvas(qrScanCanvas, false);
+      if (decoded) {
+        const handled = await applyDecodedQrText(decoded);
+        if (handled) return;
+      }
+    }
+    if (qrScanActive) {
+      qrRafId = requestAnimationFrame(() => {
+        qrTimerId = setTimeout(qrScanLoop, 180);
+      });
+    }
+  }
+
+  async function openQrScannerModal() {
+    qrScannerModal.classList.remove("hidden");
+    qrStatusEl.textContent = "正在啟動後鏡頭並準備解碼器...";
+    try {
+      await initQrDecoder();
+    } catch (err) {
+      qrStatusEl.textContent = `${err.message}；您仍可直接手動輸入小卡上的 6 碼。`;
+    }
+
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      qrStatusEl.textContent = "目前瀏覽器未開放即時鏡頭，請點下方「拍照／選照片辨識 QR」，或改用手機相機掃描／手動輸入 6 碼。";
+      return;
+    }
+
+    try {
+      qrStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      qrVideo.srcObject = qrStream;
+      await qrVideo.play();
+      qrScanActive = true;
+      qrStatusEl.textContent = "請將鏡頭對準老師發的本組 QR Code 小卡...";
+      qrScanLoop();
+    } catch {
+      stopQrCamera();
+      qrStatusEl.textContent = "未能開啟即時鏡頭（可能權限被拒或無相機）。請點下方「拍照／選照片辨識 QR」，或直接輸入小卡上的 6 碼。";
+    }
+  }
+
+  const studentScanQrBtn = document.getElementById("student-scan-qr-btn");
+  const studentScanQrInlineBtn = document.getElementById("student-scan-qr-inline-btn");
+  if (studentScanQrBtn) studentScanQrBtn.addEventListener("click", openQrScannerModal);
+  if (studentScanQrInlineBtn) studentScanQrInlineBtn.addEventListener("click", openQrScannerModal);
+  document.getElementById("qr-modal-close-btn").addEventListener("click", closeQrScannerModal);
+  document.getElementById("qr-modal-cancel-btn").addEventListener("click", closeQrScannerModal);
+  document.getElementById("qr-modal-backdrop").addEventListener("click", closeQrScannerModal);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && qrScannerModal && !qrScannerModal.classList.contains("hidden")) {
+      closeQrScannerModal();
+    }
+  });
+
+  qrPhotoFallbackInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    qrStatusEl.textContent = "正在解析照片中的 QR Code...";
+    try {
+      await initQrDecoder();
+      if (!qrBarcodeDetector) await loadJsQrLibrary();
+      const imgUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const maxDim = 960;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          qrScanCanvas.width = Math.max(1, Math.round(img.width * scale));
+          qrScanCanvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = qrScanCanvas.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(img, 0, 0, qrScanCanvas.width, qrScanCanvas.height);
+          let decoded = await decodeQrFromCanvas(qrScanCanvas, true);
+          if (!decoded && typeof window.jsQR !== "function") {
+            await loadJsQrLibrary();
+            decoded = await decodeQrFromCanvas(qrScanCanvas, true);
+          }
+          if (!decoded) {
+            qrStatusEl.textContent = "照片中找不到清晰的 QR Code，請靠近重拍一次或直接手動輸入 6 碼。";
+            showToast("無法從照片辨識 QR Code，請重拍或手動輸入 6 碼", "error");
+          } else {
+            await applyDecodedQrText(decoded);
+          }
+        } finally {
+          URL.revokeObjectURL(imgUrl);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(imgUrl);
+        qrStatusEl.textContent = "無法讀取所選圖片，請重試或手動輸入 6 碼。";
+      };
+      img.src = imgUrl;
+    } catch (err) {
+      qrStatusEl.textContent = `解析失敗（${err.message}），請直接手動輸入小卡上的 6 碼。`;
+    }
   });
 
   function updateStudentPreviewTotal() {
