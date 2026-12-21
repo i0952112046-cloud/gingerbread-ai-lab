@@ -1231,6 +1231,73 @@ body {
   flex-wrap: wrap;
 }
 
+/* 學生組別代碼防冒充驗證與教師分發小卡 */
+.code-verify-box {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--gold-soft);
+  border: 1px solid #f0d797;
+}
+
+.code-input {
+  text-transform: uppercase;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-align: center;
+}
+
+.verified-banner {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--pine-soft);
+  border: 1px solid #9fd0b4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.team-codes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.team-code-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-code-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--cocoa-900);
+  color: #fde68a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.tie-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
 .results-table th {
   font-size: 12px;
   text-transform: uppercase;

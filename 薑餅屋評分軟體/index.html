@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261221h" />
+  <link rel="stylesheet" href="styles.css?v=20261221i" />
 </head>
 <body>
   <div class="bg-decor" aria-hidden="true"></div>
@@ -80,17 +80,34 @@
 
       <div class="grid-two">
         <div class="card">
-          <h3 class="card-title">步驟一：選擇您的組別</h3>
+          <h3 class="card-title">步驟一：選擇您的組別並驗證代碼</h3>
           <label class="field-label" for="student-own-team">我是來自哪一組？</label>
           <select id="student-own-team" class="select-input">
             <option value="">-- 請先選擇自己的組別 --</option>
           </select>
 
+          <div id="student-code-box" class="code-verify-box mt-md hidden">
+            <label class="field-label" for="student-team-code">輸入本組 6 碼專屬代碼（防冒充驗證，向老師領取或掃 QR Code 自動帶入）</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="text" id="student-team-code" class="text-input code-input" style="flex:1;min-width:150px;" maxlength="8" placeholder="例如：K7M9P2" autocomplete="off" spellcheck="false" />
+              <button type="button" id="student-verify-code-btn" class="btn btn-primary">🔑 驗證身分</button>
+            </div>
+            <p id="student-code-error" class="error-text mt-xs hidden"></p>
+          </div>
+
+          <div id="student-verified-banner" class="verified-banner mt-md hidden">
+            <div>
+              <strong id="student-verified-label">✅ 已驗證組別身分</strong>
+              <span class="hint-text" style="display:block;">防冒充鎖定中，僅能以本組名義評分其他組別</span>
+            </div>
+            <button type="button" id="student-switch-team-btn" class="btn btn-outline">切換組別</button>
+          </div>
+
           <div id="student-target-wrapper" class="target-wrapper disabled">
             <h3 class="card-title mt-lg">步驟二：選擇受評組別</h3>
             <label class="field-label" for="student-target-team">要評分的薑餅屋組別（已排除自己組別）</label>
             <select id="student-target-team" class="select-input" disabled>
-              <option value="">-- 請先選擇自己的組別 --</option>
+              <option value="">-- 請先完成步驟一組別代碼驗證 --</option>
             </select>
 
             <div class="team-status-grid" id="student-team-chips" aria-label="受評組別狀態"></div>
@@ -130,83 +147,111 @@
       </div>
     </section>
 
-    <!-- ==================== 2. AI 美感評分 (20%) ==================== -->
+    <!-- ==================== 2. AI 美感評分 (20%，教師限定) ==================== -->
     <section id="tab-ai" class="tab-panel" aria-labelledby="ai-heading">
       <div class="panel-header">
         <div>
-          <h2 id="ai-heading">✨ AI 薑餅屋美感評分系統 <span class="badge-weight">占總成績 20%</span></h2>
-          <p class="panel-desc">針對作品外觀難易度、色彩美感搭配、結構對稱與整體造型進行智慧視覺分析與量化評分。</p>
+          <h2 id="ai-heading">✨ AI 薑餅屋美感評分系統 <span class="badge-weight">占總成績 20% · 教師限定</span></h2>
+          <p class="panel-desc">為防止組別自行重刷或覆蓋 AI 分數，本頁僅限教師驗證登入後操作。</p>
         </div>
-        <div class="progress-chip" id="ai-progress-chip">已完成 0 / 11 組</div>
+        <div class="progress-chip" id="ai-progress-chip">🔒 教師限定</div>
       </div>
 
-      <div class="grid-two">
-        <div class="card">
-          <h3 class="card-title">1. 選擇組別並上傳作品照片</h3>
-          <label class="field-label" for="ai-target-team">受評組別</label>
-          <select id="ai-target-team" class="select-input">
-            <option value="">-- 請選擇要進行 AI 評分的組別 --</option>
-          </select>
-
-          <div class="upload-zone" id="ai-upload-zone" tabindex="0" role="button" aria-label="點擊或拖曳上傳薑餅屋照片">
-            <input type="file" id="ai-photo-input" accept="image/*" hidden />
-            <div id="ai-upload-placeholder" class="upload-placeholder">
-              <div class="upload-icon">📸</div>
-              <p class="upload-main">點擊或拖曳薑餅屋照片到此處</p>
-              <p class="upload-sub">支援 JPG、PNG、WebP（建議將薑餅屋置於畫面中央，系統會自動過濾背景）</p>
-            </div>
-            <img id="ai-preview-img" class="preview-img hidden" alt="薑餅屋預覽圖" />
+      <!-- AI 頁籤教師密碼鎖 -->
+      <div id="ai-login-card" class="card login-card">
+        <div class="login-icon">🔐</div>
+        <h3>AI 美感評分（教師限定專區）</h3>
+        <p class="panel-desc">請輸入教師密碼通過伺服器驗證，方可上傳作品照片並寫入各組 AI 成績。</p>
+        <form id="ai-login-form" class="login-form">
+          <div class="form-group">
+            <label class="field-label" for="ai-password">教師密碼</label>
+            <input type="password" id="ai-password" class="text-input" placeholder="請輸入教師密碼" required />
           </div>
+          <p id="ai-login-error" class="error-text hidden"></p>
+          <button type="submit" class="btn btn-accent btn-full">驗證並進入 AI 評分</button>
+        </form>
+      </div>
 
-          <details class="api-accordion mt-md">
-            <summary>⚙️ 進階選項：自訂 Gemini API Key（選填，線上版已內建雲端 AI 視覺評審）</summary>
-            <div class="api-box">
-              <label class="field-label" for="gemini-api-key">自訂 Gemini API Key（線上網址預設自動使用雲端 AI 評審，免填 Key）</label>
-              <input type="text" id="gemini-api-key" name="gemini_custom_api_key_nofill" class="text-input" placeholder="貼上 Gemini API Key（AIza... 或 AQ....）" autocomplete="off" spellcheck="false" />
-              <p class="hint-text mt-xs">若在無網路環境開啟單檔版，系統會自動切換為瀏覽器本地離線視覺演算法。</p>
+      <div id="ai-workspace" class="hidden">
+        <div class="teacher-bar card mb-md">
+          <div class="teacher-info">
+            <span class="teacher-avatar">✨</span>
+            <div>
+              <strong>AI 美感評分（教師已驗證）</strong>
+              <span class="hint-text">僅教師帳號可寫入與更新雲端 AI 分數</span>
             </div>
-          </details>
-
-          <button type="button" id="ai-analyze-btn" class="btn btn-accent btn-full mt-md" disabled>
-            🪄 啟動 AI 美感視覺評分
-          </button>
+          </div>
+          <button type="button" id="ai-lock-btn" class="btn btn-outline">🔒 鎖定 AI 評分</button>
         </div>
 
-        <div class="card">
-          <h3 class="card-title">2. AI 美感分析報告</h3>
-          <div id="ai-result-empty" class="empty-state">
-            請在左側選擇組別並上傳薑餅屋照片，點擊「啟動 AI 美感視覺評分」後將顯示各項指標分數與 AI 講評。
-          </div>
+        <div class="grid-two">
+          <div class="card">
+            <h3 class="card-title">1. 選擇組別並上傳作品照片</h3>
+            <label class="field-label" for="ai-target-team">受評組別</label>
+            <select id="ai-target-team" class="select-input">
+              <option value="">-- 請選擇要進行 AI 評分的組別 --</option>
+            </select>
 
-          <div id="ai-result-panel" class="hidden">
-            <div class="ai-score-banner">
-              <div>
-                <span class="ai-mode-badge" id="ai-mode-badge">本地 AI 視覺引擎</span>
-                <h4 id="ai-result-team-name" class="ai-team-title">第 1 組</h4>
+            <div class="upload-zone" id="ai-upload-zone" tabindex="0" role="button" aria-label="點擊或拖曳上傳薑餅屋照片">
+              <input type="file" id="ai-photo-input" accept="image/*" hidden />
+              <div id="ai-upload-placeholder" class="upload-placeholder">
+                <div class="upload-icon">📸</div>
+                <p class="upload-main">點擊或拖曳薑餅屋照片到此處</p>
+                <p class="upload-sub">支援 JPG、PNG、WebP（建議將薑餅屋置於畫面中央，系統會自動過濾背景）</p>
               </div>
-              <div class="ai-total-circle">
-                <strong id="ai-total-score">0</strong>
-                <span>/ 100</span>
-              </div>
+              <img id="ai-preview-img" class="preview-img hidden" alt="薑餅屋預覽圖" />
             </div>
 
-            <div id="ai-breakdown-list" class="ai-breakdown-list"></div>
+            <details class="api-accordion mt-md">
+              <summary>⚙️ 進階選項：自訂 Gemini API Key（選填，線上版已內建雲端 AI 視覺評審）</summary>
+              <div class="api-box">
+                <label class="field-label" for="gemini-api-key">自訂 Gemini API Key（僅存於本機瀏覽器，不會外傳）</label>
+                <input type="text" id="gemini-api-key" name="gemini_custom_api_key_nofill" class="text-input" placeholder="貼上 Gemini API Key（AIza... 或 AQ....）" autocomplete="off" spellcheck="false" />
+                <p class="hint-text mt-xs">若在無網路環境開啟單檔版，系統會自動切換為瀏覽器本地離線視覺演算法。</p>
+              </div>
+            </details>
 
-            <div class="ai-comment-box">
-              <h5>💬 AI 美感總評</h5>
-              <p id="ai-comment-text"></p>
-            </div>
-
-            <button type="button" id="ai-save-btn" class="btn btn-primary btn-full mt-md">
-              💾 確認並儲存此組 AI 成績
+            <button type="button" id="ai-analyze-btn" class="btn btn-accent btn-full mt-md" disabled>
+              🪄 啟動 AI 美感視覺評分
             </button>
           </div>
-        </div>
-      </div>
 
-      <div class="card mt-lg">
-        <h3 class="card-title">📊 各組 AI 評分狀態一覽</h3>
-        <div id="ai-overview-grid" class="overview-grid"></div>
+          <div class="card">
+            <h3 class="card-title">2. AI 美感分析報告</h3>
+            <div id="ai-result-empty" class="empty-state">
+              請在左側選擇組別並上傳薑餅屋照片，點擊「啟動 AI 美感視覺評分」後將顯示各項指標分數與 AI 講評。
+            </div>
+
+            <div id="ai-result-panel" class="hidden">
+              <div class="ai-score-banner">
+                <div>
+                  <span class="ai-mode-badge" id="ai-mode-badge">本地 AI 視覺引擎</span>
+                  <h4 id="ai-result-team-name" class="ai-team-title">第 1 組</h4>
+                </div>
+                <div class="ai-total-circle">
+                  <strong id="ai-total-score">0</strong>
+                  <span>/ 100</span>
+                </div>
+              </div>
+
+              <div id="ai-breakdown-list" class="ai-breakdown-list"></div>
+
+              <div class="ai-comment-box">
+                <h5>💬 AI 美感總評</h5>
+                <p id="ai-comment-text"></p>
+              </div>
+
+              <button type="button" id="ai-save-btn" class="btn btn-primary btn-full mt-md">
+                💾 確認並儲存此組 AI 成績
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
+          <h3 class="card-title">📊 各組 AI 評分狀態一覽</h3>
+          <div id="ai-overview-grid" class="overview-grid"></div>
+        </div>
       </div>
     </section>
 
@@ -328,6 +373,19 @@
             <button type="button" id="results-lock-btn" class="btn btn-outline">🔒 鎖定後台</button>
           </div>
         </div>
+
+        <!-- 11 組防冒充專屬代碼與 QR Code 分發清單 -->
+        <details class="card mb-md team-names-details" open>
+          <summary>🔑 11 組防冒充專屬代碼與 QR Code 分發（發給各組使用）</summary>
+          <div class="mt-md">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+              <button type="button" id="print-team-qr-btn" class="btn btn-primary">🖨️ 列印 11 組 QR Code 小卡</button>
+              <button type="button" id="regen-team-codes-btn" class="btn btn-outline">🔄 重新產生 11 組代碼</button>
+            </div>
+            <p class="hint-text mb-md">每組都有專屬 6 碼代碼（伺服器強制驗證，學生無法冒充他組）；掃描各組專屬 QR Code 會自動帶入組別與代碼。</p>
+            <div id="team-codes-grid" class="team-codes-grid"></div>
+          </div>
+        </details>
 
         <!-- 雲端即時同步設定（GitHub Pages 專用 Firebase 連線） -->
         <details class="card mb-md team-names-details">
@@ -494,6 +552,6 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <canvas id="ai-analysis-canvas" hidden></canvas>
-  <script src="app.js?v=20261221h"></script>
+  <script src="app.js?v=20261221i"></script>
 </body>
 </html>

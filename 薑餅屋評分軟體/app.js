@@ -81,6 +81,10 @@
   let state = loadState();
   let activeTeacher = null;
   let isBackendUnlocked = false;
+  let isAiUnlocked = false;
+  let teacherTeamCodes = {};
+  let verifiedStudentTeamId = 0;
+  let verifiedStudentTeamCode = "";
   let pendingAiResult = null;
   let currentAiImageDataUrl = null;
   let isLiveBackend = false;
@@ -670,6 +674,88 @@
   const studentTargetSelect = document.getElementById("student-target-team");
   const studentTargetWrapper = document.getElementById("student-target-wrapper");
   const studentSubmitBtn = document.getElementById("student-submit-btn");
+  const studentCodeBox = document.getElementById("student-code-box");
+  const studentTeamCodeInput = document.getElementById("student-team-code");
+  const studentVerifyCodeBtn = document.getElementById("student-verify-code-btn");
+  const studentCodeError = document.getElementById("student-code-error");
+  const studentVerifiedBanner = document.getElementById("student-verified-banner");
+  const studentVerifiedLabel = document.getElementById("student-verified-label");
+
+  function isStudentTeamReady(ownId) {
+    const idNum = Number(ownId);
+    if (!idNum) return false;
+    if (!activeFirebaseUrl) return true; // 本機離線模式免代碼驗證
+    return verifiedStudentTeamId === idNum && Boolean(verifiedStudentTeamCode);
+  }
+
+  async function verifyStudentTeamCode(teamId, rawCode) {
+    const idNum = Number(teamId);
+    const code = String(rawCode || "").trim().toUpperCase();
+    if (!idNum) throw new Error("請先選擇自己的組別");
+    if (!/^[A-Z0-9]{4,10}$/.test(code)) throw new Error("代碼格式錯誤，請輸入 6 碼英數組別代碼");
+
+    const token = await getFirebaseToken(false);
+    const res = await fetch(
+      `${activeFirebaseUrl}/teamCodeLookup/${encodeURIComponent(`${idNum}_${code}`)}.json?auth=${encodeURIComponent(token)}&t=${Date.now()}`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) throw new Error(`伺服器驗證失敗 (${res.status})`);
+    const ok = await res.json();
+    if (ok !== true) throw new Error("組別代碼錯誤！請確認是否選對自己的組別或向老師確認代碼。");
+
+    verifiedStudentTeamId = idNum;
+    verifiedStudentTeamCode = code;
+    studentOwnSelect.value = String(idNum);
+    studentOwnSelect.disabled = true;
+    studentCodeBox.classList.add("hidden");
+    studentCodeError.classList.add("hidden");
+    studentVerifiedLabel.textContent = `✅ 已驗證：【${getTeamName(idNum)}】`;
+    studentVerifiedBanner.classList.remove("hidden");
+    await pollServerState(true);
+    populateStudentTargetTeams(String(idNum));
+    handleStudentTargetChange();
+  }
+
+  function resetStudentVerification() {
+    verifiedStudentTeamId = 0;
+    verifiedStudentTeamCode = "";
+    studentOwnSelect.disabled = false;
+    studentOwnSelect.value = "";
+    studentTeamCodeInput.value = "";
+    studentCodeBox.classList.add("hidden");
+    studentCodeError.classList.add("hidden");
+    studentVerifiedBanner.classList.add("hidden");
+    populateStudentTargetTeams("");
+    handleStudentTargetChange();
+  }
+
+  studentVerifyCodeBtn.addEventListener("click", async () => {
+    const ownId = studentOwnSelect.value;
+    const code = studentTeamCodeInput.value.trim().toUpperCase();
+    studentVerifyCodeBtn.disabled = true;
+    studentVerifyCodeBtn.textContent = "驗證中...";
+    try {
+      await verifyStudentTeamCode(ownId, code);
+      showToast(`身分驗證成功！歡迎【${getTeamName(ownId)}】開始互評`, "success");
+    } catch (err) {
+      studentCodeError.textContent = err.message || "代碼驗證失敗";
+      studentCodeError.classList.remove("hidden");
+    } finally {
+      studentVerifyCodeBtn.disabled = false;
+      studentVerifyCodeBtn.textContent = "🔑 驗證身分";
+    }
+  });
+
+  studentTeamCodeInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      studentVerifyCodeBtn.click();
+    }
+  });
+
+  document.getElementById("student-switch-team-btn").addEventListener("click", () => {
+    resetStudentVerification();
+  });
 
   function updateStudentPreviewTotal() {
     const { total } = readCriteriaValues("student");
@@ -685,13 +771,16 @@
 
   function populateStudentTargetTeams(ownId) {
     const prevTarget = studentTargetSelect.value;
-    if (!ownId) {
+    if (!ownId || !isStudentTeamReady(ownId)) {
       studentTargetWrapper.classList.add("disabled");
       studentTargetSelect.disabled = true;
-      studentTargetSelect.innerHTML = `<option value="">-- 請先選擇自己的組別 --</option>`;
+      studentTargetSelect.innerHTML = ownId
+        ? `<option value="">-- 請先輸入本組 6 碼專屬代碼完成驗證 --</option>`
+        : `<option value="">-- 請先選擇自己的組別 --</option>`;
       document.getElementById("student-team-chips").innerHTML = "";
-      document.getElementById("student-progress-chip").textContent = "尚未選擇組別";
+      document.getElementById("student-progress-chip").textContent = ownId ? "🔒 請驗證組別代碼" : "尚未選擇組別";
       studentSubmitBtn.disabled = true;
+      renderStudentHistory("");
       return;
     }
 
@@ -826,9 +915,19 @@
   studentOwnSelect.addEventListener("change", () => {
     const ownId = studentOwnSelect.value;
     studentTargetSelect.value = "";
+    studentCodeError.classList.add("hidden");
+    if (activeFirebaseUrl && ownId && !isStudentTeamReady(ownId)) {
+      studentCodeBox.classList.remove("hidden");
+      studentVerifiedBanner.classList.add("hidden");
+      studentTeamCodeInput.value = "";
+      studentTeamCodeInput.focus();
+    } else if (!ownId) {
+      studentCodeBox.classList.add("hidden");
+      studentVerifiedBanner.classList.add("hidden");
+    }
     populateStudentTargetTeams(ownId);
     handleStudentTargetChange();
-    if (activeFirebaseUrl && ownId) {
+    if (activeFirebaseUrl && ownId && isStudentTeamReady(ownId)) {
       pollServerState(true);
     }
   });
@@ -840,6 +939,10 @@
     const ownId = Number(studentOwnSelect.value);
     const targetId = Number(studentTargetSelect.value);
     if (!ownId || !targetId) return;
+    if (!isStudentTeamReady(ownId)) {
+      showToast("請先輸入本組 6 碼專屬代碼完成身分驗證！", "error");
+      return;
+    }
     if (ownId === targetId) {
       showToast("違反規則：不可以評分自己的組別", "error");
       return;
@@ -853,6 +956,9 @@
       comment,
       updatedAt: new Date().toISOString(),
     };
+    if (activeFirebaseUrl) {
+      record.teamCode = verifiedStudentTeamCode;
+    }
 
     if (isLiveBackend) {
       try {
@@ -880,13 +986,63 @@
     showToast(`已儲存對「${getTeamName(targetId)}」的學生評分（${total} 分）`, "success");
   });
 
-  // ==================== 2. AI Aesthetic Scoring (20%) ====================
+  // ==================== 2. AI Aesthetic Scoring (20%，教師限定) ====================
+  const aiLoginCard = document.getElementById("ai-login-card");
+  const aiWorkspace = document.getElementById("ai-workspace");
   const aiTargetSelect = document.getElementById("ai-target-team");
   const aiUploadZone = document.getElementById("ai-upload-zone");
   const aiPhotoInput = document.getElementById("ai-photo-input");
   const aiPreviewImg = document.getElementById("ai-preview-img");
   const aiUploadPlaceholder = document.getElementById("ai-upload-placeholder");
   const aiAnalyzeBtn = document.getElementById("ai-analyze-btn");
+
+  function unlockAiTab() {
+    isAiUnlocked = true;
+    aiLoginCard.classList.add("hidden");
+    aiWorkspace.classList.remove("hidden");
+    populateAiTeams();
+    renderAiOverview();
+  }
+
+  function lockAiTab() {
+    isAiUnlocked = false;
+    aiWorkspace.classList.add("hidden");
+    aiLoginCard.classList.remove("hidden");
+    document.getElementById("ai-password").value = "";
+    document.getElementById("ai-progress-chip").textContent = "🔒 教師限定";
+  }
+
+  document.getElementById("ai-login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pwd = document.getElementById("ai-password").value;
+    const errEl = document.getElementById("ai-login-error");
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    submitBtn.textContent = "伺服器驗證中...";
+    try {
+      await signInTeacherWithFirebase(pwd);
+      errEl.classList.add("hidden");
+      document.getElementById("ai-password").value = "";
+      await pollServerState(true);
+      unlockAiTab();
+      showToast("已通過教師驗證，進入 AI 美感評分系統", "success");
+    } catch (err) {
+      errEl.textContent = err.message || "密碼錯誤，請確認教師密碼。";
+      errEl.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "驗證並進入 AI 評分";
+    }
+  });
+
+  document.getElementById("ai-lock-btn").addEventListener("click", () => {
+    lockAiTab();
+    if (!activeTeacher && !isBackendUnlocked) {
+      signOutTeacherSession();
+      pollServerState(true);
+    }
+    showToast("已鎖定 AI 美感評分", "info");
+  });
 
   function populateAiTeams() {
     const prev = aiTargetSelect.value;
@@ -1427,13 +1583,13 @@
   });
 
   function renderAiOverview() {
-    const doneCount = Object.keys(state.aiScores).length;
     const chip = document.getElementById("ai-progress-chip");
-    if (activeFirebaseUrl && !isTeacherAuthenticated()) {
-      chip.textContent = "🔒 教師登入後檢視各組 AI 狀態";
-    } else {
-      chip.textContent = `已完成 ${doneCount} / ${TEAM_COUNT} 組`;
+    if (!isAiUnlocked) {
+      chip.textContent = "🔒 教師限定";
+      return;
     }
+    const doneCount = Object.keys(state.aiScores).length;
+    chip.textContent = `已完成 ${doneCount} / ${TEAM_COUNT} 組`;
 
     const grid = document.getElementById("ai-overview-grid");
     grid.innerHTML = state.teams
@@ -1445,7 +1601,7 @@
               <span>${escapeHtml(t.name)}</span>
               <span class="history-score">${rec ? `${safeScore(rec.total)} 分` : "—"}</span>
             </div>
-            <div class="history-meta">${rec ? escapeHtml(rec.mode) : (activeFirebaseUrl && !isTeacherAuthenticated() ? "教師驗證後可檢視" : "尚未進行 AI 評分")}</div>
+            <div class="history-meta">${rec ? escapeHtml(rec.mode) : "尚未進行 AI 評分"}</div>
           </div>
         `;
       })
@@ -1500,6 +1656,7 @@
       teacherLoginCard.classList.add("hidden");
       teacherWorkspace.classList.remove("hidden");
       await pollServerState(true);
+      unlockAiTab();
       unlockResultsBackend();
       populateTeacherTeams();
       renderTeacherHistory();
@@ -1516,6 +1673,7 @@
   document.getElementById("teacher-logout-btn").addEventListener("click", () => {
     activeTeacher = null;
     signOutTeacherSession();
+    lockAiTab();
     lockResultsBackend();
     revealWorkspace.classList.add("hidden");
     revealLoginCard.classList.remove("hidden");
@@ -1673,15 +1831,162 @@
     isBackendUnlocked = true;
     resultsLoginCard.classList.add("hidden");
     resultsWorkspace.classList.remove("hidden");
+    loadTeamCodesForTeacher();
     renderResults();
   }
 
   function lockResultsBackend() {
     isBackendUnlocked = false;
+    teacherTeamCodes = {};
     resultsWorkspace.classList.add("hidden");
     resultsLoginCard.classList.remove("hidden");
     document.getElementById("results-password").value = "";
   }
+
+  function buildTeamShareUrl(teamId, code) {
+    const base = `${window.location.origin}${window.location.pathname}`;
+    return `${base}?team=${encodeURIComponent(teamId)}&code=${encodeURIComponent(code)}`;
+  }
+
+  function generateRandomCode(len = 6) {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const bytes = new Uint8Array(len);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+  }
+
+  async function loadTeamCodesForTeacher() {
+    const grid = document.getElementById("team-codes-grid");
+    if (!grid) return;
+    if (!activeFirebaseUrl || !isTeacherAuthenticated()) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">連線至 Firebase 並完成教師登入後可檢視與產生 11 組防冒充代碼。</div>`;
+      return;
+    }
+    try {
+      const token = await getFirebaseToken(true);
+      const res = await fetch(`${activeFirebaseUrl}/teamCodes.json?auth=${encodeURIComponent(token)}&t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const raw = await res.json();
+      teacherTeamCodes = normalizeMap(raw, false, false);
+      renderTeamCodesGrid();
+    } catch (err) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">無法載入組別代碼（${escapeHtml(err.message)}）</div>`;
+    }
+  }
+
+  async function regenerateAllTeamCodes() {
+    if (!activeFirebaseUrl || !isTeacherAuthenticated()) {
+      showToast("需要教師登入並連線至 Firebase 才能重新產生代碼", "error");
+      return;
+    }
+    if (!confirm("確定要重新產生全部 11 組的新代碼嗎？原本發出的舊代碼與舊 QR Code 將立即失效！")) {
+      return;
+    }
+    try {
+      const token = await getFirebaseToken(true);
+      const newCodes = {};
+      const newLookup = {};
+      for (let i = 1; i <= TEAM_COUNT; i++) {
+        const c = generateRandomCode(6);
+        newCodes[String(i)] = c;
+        newLookup[`${i}_${c}`] = true;
+      }
+      const r1 = await fetch(`${activeFirebaseUrl}/teamCodes.json?auth=${encodeURIComponent(token)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newCodes),
+      });
+      const r2 = await fetch(`${activeFirebaseUrl}/teamCodeLookup.json?auth=${encodeURIComponent(token)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newLookup),
+      });
+      if (!r1.ok || !r2.ok) throw new Error("寫入新代碼失敗");
+      teacherTeamCodes = newCodes;
+      renderTeamCodesGrid();
+      showToast("已重新產生 11 組全新防冒充代碼！", "success");
+    } catch (err) {
+      showToast(`重新產生失敗：${err.message}`, "error");
+    }
+  }
+
+  function renderTeamCodesGrid() {
+    const grid = document.getElementById("team-codes-grid");
+    if (!grid) return;
+    grid.innerHTML = state.teams
+      .map((t) => {
+        const code = String(teacherTeamCodes[String(t.id)] || "尚未產生");
+        return `
+          <div class="team-code-card">
+            <div style="font-weight:700;font-size:13px;">${safeNum(t.id)}. ${escapeHtml(t.name)}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="team-code-pill">${escapeHtml(code)}</span>
+              <button type="button" class="btn btn-outline copy-team-link-btn" data-team="${safeNum(t.id)}" style="padding:6px 10px;font-size:12px;">📋 複製連結</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll(".copy-team-link-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = btn.dataset.team;
+        const code = teacherTeamCodes[String(tid)];
+        if (!code) return;
+        const link = buildTeamShareUrl(tid, code);
+        try {
+          await navigator.clipboard.writeText(link);
+          showToast(`已複製【${getTeamName(tid)}】專屬驗證連結！`, "success");
+        } catch {
+          prompt(`【${getTeamName(tid)}】專屬連結：`, link);
+        }
+      });
+    });
+  }
+
+  document.getElementById("regen-team-codes-btn").addEventListener("click", regenerateAllTeamCodes);
+  document.getElementById("print-team-qr-btn").addEventListener("click", () => {
+    if (Object.keys(teacherTeamCodes).length === 0) {
+      showToast("尚未載入組別代碼，請稍候再試", "error");
+      return;
+    }
+    const cardsHtml = state.teams
+      .map((t) => {
+        const code = String(teacherTeamCodes[String(t.id)] || "");
+        const link = buildTeamShareUrl(t.id, code);
+        const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(link)}`;
+        return `
+          <div class="qr-card">
+            <div class="qr-title">${safeNum(t.id)}. ${escapeHtml(t.name)}</div>
+            <img src="${qrSrc}" alt="QR Code" width="160" height="160" />
+            <div class="qr-code">專屬代碼：<strong>${escapeHtml(code)}</strong></div>
+            <div class="qr-hint">掃描後自動登入本組，不可代評他組</div>
+          </div>
+        `;
+      })
+      .join("");
+    const win = window.open("", "_blank");
+    if (!win) {
+      showToast("請允許瀏覽器彈出視窗以列印 QR Code 小卡", "error");
+      return;
+    }
+    win.document.write(`<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="UTF-8"><title>11 組防冒充 QR Code 小卡</title>
+      <style>
+        body { font-family: "Noto Sans TC", sans-serif; margin: 16px; color: #3d2314; }
+        h1 { font-size: 20px; text-align: center; margin-bottom: 16px; }
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+        .qr-card { border: 2px dashed #b98b6c; border-radius: 12px; padding: 12px; text-align: center; page-break-inside: avoid; }
+        .qr-title { font-weight: 800; font-size: 13px; min-height: 36px; display: flex; align-items: center; justify-content: center; margin-bottom: 6px; }
+        .qr-code { margin-top: 6px; font-size: 14px; }
+        .qr-code strong { font-family: monospace; font-size: 18px; letter-spacing: 0.12em; background: #3d2314; color: #fde68a; padding: 2px 8px; border-radius: 6px; }
+        .qr-hint { font-size: 11px; color: #7a6252; margin-top: 4px; }
+        @media print { .no-print { display: none; } }
+      </style></head><body>
+      <div class="no-print" style="text-align:center;margin-bottom:12px;"><button onclick="window.print()" style="padding:8px 18px;font-size:15px;cursor:pointer;">🖨️ 立即列印 / 存成 PDF</button></div>
+      <h1>三分力學七分甜｜薑餅屋競賽 11 組防冒充評分 QR Code</h1>
+      <div class="grid">${cardsHtml}</div></body></html>`);
+    win.document.close();
+  });
 
   document.getElementById("results-login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1725,12 +2030,47 @@
 
   function getRankedSummaries() {
     const summaries = state.teams.map((t) => computeTeamSummary(t.id));
-    summaries.sort((a, b) => b.weightedTotal - a.weightedTotal || a.teamId - b.teamId);
-    return summaries.map((s, idx) => ({
-      ...s,
-      rank: idx + 1,
-      award: getAwardInfo(idx + 1),
-    }));
+    // 排序規則：1. 加權總分（小數後兩位） 2. 同分以教師評分平均（60%專業評分）為第二依據 3. 兩者皆同則真正「並列名次」
+    const keyTotal = (s) => Math.round(safeNum(s.weightedTotal) * 100);
+    const keyTeacher = (s) => (s.teacherAvg !== null ? Math.round(safeNum(s.teacherAvg) * 100) : -1);
+
+    summaries.sort((a, b) => {
+      const diffTotal = keyTotal(b) - keyTotal(a);
+      if (diffTotal !== 0) return diffTotal;
+      const diffTeacher = keyTeacher(b) - keyTeacher(a);
+      if (diffTeacher !== 0) return diffTeacher;
+      return a.teamId - b.teamId;
+    });
+
+    const ranked = [];
+    for (let i = 0; i < summaries.length; i++) {
+      const curr = summaries[i];
+      const prev = i > 0 ? ranked[i - 1] : null;
+      const sameTotal = prev !== null && keyTotal(curr) === keyTotal(prev);
+      const sameTeacher = prev !== null && keyTeacher(curr) === keyTeacher(prev);
+
+      let rank = i + 1;
+      let isTie = false;
+      let tieBrokenByTeacher = false;
+
+      if (sameTotal && sameTeacher) {
+        rank = prev.rank;
+        isTie = true;
+        prev.isTie = true;
+      } else if (sameTotal && !sameTeacher) {
+        tieBrokenByTeacher = true;
+        prev.tieBrokenByTeacher = true;
+      }
+
+      ranked.push({
+        ...curr,
+        rank,
+        isTie,
+        tieBrokenByTeacher,
+        award: getAwardInfo(rank),
+      });
+    }
+    return ranked;
   }
 
   function computeTeamSummary(teamId) {
@@ -1834,12 +2174,12 @@
       .slice(0, 3)
       .map(
         (s, idx) => `
-        <div class="podium-card rank-${idx + 1}">
-          <div class="podium-medal">${medals[idx]}</div>
+        <div class="podium-card rank-${Math.min(3, safeNum(s.rank, idx + 1))}">
+          <div class="podium-medal">${medals[Math.min(2, Math.max(0, safeNum(s.rank, idx + 1) - 1))]}</div>
           <div>
-            <div class="hint-text">第 ${idx + 1} 名</div>
+            <div class="hint-text">第 ${safeNum(s.rank)} 名${s.isTie ? "（並列）" : ""}${s.tieBrokenByTeacher ? " · 同分比教師分" : ""}</div>
             <div class="podium-team">${escapeHtml(s.name)}</div>
-            <div class="podium-score">${s.weightedTotal.toFixed(2)} 分</div>
+            <div class="podium-score">${safeNum(s.weightedTotal).toFixed(2)} 分</div>
           </div>
         </div>
       `
@@ -1852,9 +2192,12 @@
         const stText = s.studentAvg !== null ? `${s.studentAvg.toFixed(1)} (${s.studentList.length}票)` : "待評分";
         const aiText = s.aiScore !== null ? `${s.aiScore.toFixed(1)}` : "待評分";
         const tcText = s.teacherAvg !== null ? `${s.teacherAvg.toFixed(1)} (${s.teacherList.length}位)` : "待評分";
+        const tieTag = s.isTie
+          ? `<span class="tie-badge">並列</span>`
+          : (s.tieBrokenByTeacher ? `<span class="tie-badge">比教師分</span>` : "");
         return `
           <tr data-team-id="${safeNum(s.teamId)}">
-            <td><strong>#${safeNum(s.rank)}</strong></td>
+            <td><strong>#${safeNum(s.rank)}</strong>${tieTag}</td>
             <td><span class="award-badge ${escapeHtml(s.award.badgeClass)}">${escapeHtml(s.award.label)}</span></td>
             <td><strong>${escapeHtml(s.name)}</strong></td>
             <td>${escapeHtml(stText)}</td>
@@ -2248,11 +2591,12 @@
       `;
     } else if (justRevealedItems.length === 1) {
       const w = justRevealedItems[0];
+      const tieSuffix = w.isTie ? "（並列）" : (w.tieBrokenByTeacher ? "（同分比教師分）" : "");
       tierBadge.textContent = w.award.tierTitle;
       cardContent.innerHTML = `
-        <div class="reveal-winner-rank">${w.award.label}（總名次 第 ${w.rank} 名）</div>
+        <div class="reveal-winner-rank">${escapeHtml(w.award.label)}（總名次 第 ${safeNum(w.rank)} 名${tieSuffix}）</div>
         <div class="reveal-winner-name">${escapeHtml(w.name)}</div>
-        ${showScore ? `<div class="reveal-winner-score">${w.weightedTotal.toFixed(2)} 分</div>` : ""}
+        ${showScore ? `<div class="reveal-winner-score">${safeNum(w.weightedTotal).toFixed(2)} 分</div>` : ""}
       `;
     } else {
       // 一次揭曉同獎項多位得主
@@ -2264,9 +2608,9 @@
             .map(
               (w) => `
             <div style="background:rgba(255,255,255,0.12);border:1px solid rgba(253,230,138,0.5);border-radius:14px;padding:12px 14px;">
-              <div style="font-size:13px;color:#fde68a;font-weight:700;">${w.award.label}（第 ${w.rank} 名）</div>
+              <div style="font-size:13px;color:#fde68a;font-weight:700;">${escapeHtml(w.award.label)}（第 ${safeNum(w.rank)} 名${w.isTie ? " 並列" : ""}）</div>
               <div style="font-size:18px;font-weight:800;margin:4px 0;">${escapeHtml(w.name)}</div>
-              ${showScore ? `<div style="font-size:14px;color:#fef08a;">${w.weightedTotal.toFixed(2)} 分</div>` : ""}
+              ${showScore ? `<div style="font-size:14px;color:#fef08a;">${safeNum(w.weightedTotal).toFixed(2)} 分</div>` : ""}
             </div>
           `
             )
@@ -2304,12 +2648,12 @@
       const isRev = revealedSet.has(item.teamId);
       const isJust = justSet.has(item.teamId);
       if (!isRev) {
-        return `<div class="reveal-slot"><span>${item.award.label}（第 ${item.rank} 名）</span><span>尚未揭曉</span></div>`;
+        return `<div class="reveal-slot"><span>${escapeHtml(item.award.label)}（第 ${safeNum(item.rank)} 名${item.isTie ? " 並列" : ""}）</span><span>尚未揭曉</span></div>`;
       }
       return `
         <div class="reveal-slot revealed ${isJust ? "just-revealed" : ""}">
-          <span>${item.award.label} · ${escapeHtml(item.name)}</span>
-          ${showScore ? `<span style="color:#fde68a;white-space:nowrap;">${item.weightedTotal.toFixed(2)} 分</span>` : ""}
+          <span>${escapeHtml(item.award.label)}${item.isTie ? " (並列)" : ""} · ${escapeHtml(item.name)}</span>
+          ${showScore ? `<span style="color:#fde68a;white-space:nowrap;">${safeNum(item.weightedTotal).toFixed(2)} 分</span>` : ""}
         </div>
       `;
     };
@@ -2490,7 +2834,7 @@
     const rows = [
       ["名次", "獎項", "組別名稱", "學生平均(20%)", "學生票數", "AI美感(20%)", "教師平均(60%)", "教師人數", "加權總分"],
       ...summaries.map((s) => [
-        s.rank,
+        s.isTie ? `${s.rank} (並列)` : s.rank,
         s.award.label,
         s.name,
         s.studentAvg !== null ? s.studentAvg.toFixed(2) : "",
@@ -2684,4 +3028,22 @@
   renderResults();
   pollServerState();
   setInterval(pollServerState, 2000);
+
+  // 若透過各組專屬 QR Code 連結進入（?team=X&code=YYYYYY），自動驗證該組別身分
+  try {
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramTeam = urlParams.get("team");
+    const paramCode = urlParams.get("code");
+    if (activeFirebaseUrl && paramTeam && paramCode) {
+      studentOwnSelect.value = paramTeam;
+      studentTeamCodeInput.value = paramCode.toUpperCase();
+      verifyStudentTeamCode(paramTeam, paramCode)
+        .then(() => showToast(`已透過專屬 QR Code 驗證【${getTeamName(paramTeam)}】！`, "success"))
+        .catch((err) => {
+          studentCodeBox.classList.remove("hidden");
+          studentCodeError.textContent = err.message || "QR Code 代碼已失效，請向老師確認新代碼。";
+          studentCodeError.classList.remove("hidden");
+        });
+    }
+  } catch {}
 })();
