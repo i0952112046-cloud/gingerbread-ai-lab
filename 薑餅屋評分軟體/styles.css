@@ -1327,6 +1327,27 @@ body {
   border: 1px solid #fcd34d;
 }
 
+.ranking-mode-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+}
+
+.mode-btn-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mode-btn.active {
+  background: var(--cocoa-900);
+  border-color: var(--cocoa-900);
+  color: #fffaf3;
+}
+
 .results-table th {
   font-size: 12px;
   text-transform: uppercase;
@@ -1495,17 +1516,17 @@ body {
 
   .nav-inner {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 2px;
-    padding: 6px 4px;
+    padding: 6px 2px;
   }
 
   .nav-btn {
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    padding: 8px 2px;
-    font-size: 10px;
+    padding: 7px 1px;
+    font-size: 9.5px;
     border-radius: 10px;
   }
 
@@ -1590,15 +1611,15 @@ body.mobile-preview .podium-grid {
 
 body.mobile-preview .nav-inner {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 2px;
 }
 
 body.mobile-preview .nav-btn {
   flex-direction: column;
   gap: 2px;
-  padding: 8px 2px;
-  font-size: 10px;
+  padding: 7px 1px;
+  font-size: 9.5px;
 }
 
 body.mobile-preview .nav-weight {

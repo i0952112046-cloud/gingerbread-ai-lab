@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261222a" />
+  <link rel="stylesheet" href="styles.css?v=20261222b" />
 </head>
 <body>
   <div class="bg-decor" aria-hidden="true"></div>
@@ -56,9 +56,13 @@
         <span>教師評分</span>
         <span class="nav-weight">60%</span>
       </button>
+      <button class="nav-btn" data-tab="seismic" type="button">
+        <span class="nav-icon">🌊</span>
+        <span>抗震力學</span>
+      </button>
       <button class="nav-btn" data-tab="results" type="button">
         <span class="nav-icon">📊</span>
-        <span>教師後台與排行</span>
+        <span>教師後台</span>
       </button>
       <button class="nav-btn" data-tab="reveal" type="button">
         <span class="nav-icon">🎉</span>
@@ -338,6 +342,133 @@
       </div>
     </section>
 
+    <!-- ==================== 3.5 抗震力學評分（教師限定，推薦公式 P = S × H × K） ==================== -->
+    <section id="tab-seismic" class="tab-panel" aria-labelledby="seismic-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="seismic-heading">🌊 抗震力學評分系統 <span class="badge-weight">推薦公式：S × H × K · 教師限定</span></h2>
+          <p class="panel-desc">防止「蓋很矮」與「實心磚頭」作弊！依承受最大震度、有效結構高度與中空係數自動標準化計分。</p>
+        </div>
+        <div class="progress-chip" id="seismic-progress-chip">🔒 教師限定</div>
+      </div>
+
+      <!-- 抗震頁籤教師密碼鎖 -->
+      <div id="seismic-login-card" class="card login-card">
+        <div class="login-icon">🔐</div>
+        <h3>抗震力學評分（教師限定專區）</h3>
+        <p class="panel-desc">請輸入教師密碼通過伺服器驗證，即可登錄各組振動台測試成績。</p>
+        <form id="seismic-login-form" class="login-form">
+          <div class="form-group">
+            <label class="field-label" for="seismic-password">教師密碼</label>
+            <input type="password" id="seismic-password" class="text-input" placeholder="請輸入教師密碼" required />
+          </div>
+          <p id="seismic-login-error" class="error-text hidden"></p>
+          <button type="submit" class="btn btn-primary btn-full">驗證並進入抗震評分</button>
+        </form>
+      </div>
+
+      <div id="seismic-workspace" class="hidden">
+        <div class="teacher-bar card mb-md">
+          <div class="teacher-info">
+            <span class="teacher-avatar">🌊</span>
+            <div>
+              <strong>推薦抗震公式：原始分 P ＝ 震度 S × 有效高度 H (cm) × 中空係數 K</strong>
+              <span class="hint-text">未滿 10 cm 矮屋高度自動 × 0.8；全場測完以最高原始分標準化為 100 分</span>
+            </div>
+          </div>
+          <button type="button" id="seismic-lock-btn" class="btn btn-outline">🔒 鎖定抗震評分</button>
+        </div>
+
+        <div class="grid-two">
+          <div class="card">
+            <h3 class="card-title">1. 選擇受測組別</h3>
+            <label class="field-label" for="seismic-target-team">薑餅屋組別（共 11 組）</label>
+            <select id="seismic-target-team" class="select-input">
+              <option value="">-- 請選擇要登錄抗震成績的組別 --</option>
+            </select>
+            <div id="seismic-team-chips" class="team-status-grid mt-md"></div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">2. 輸入振動台測試數據</h3>
+            <p class="card-subtitle" id="seismic-scoring-subtitle">請先選擇左側受測組別</p>
+
+            <form id="seismic-score-form" class="score-form">
+              <div class="criterion-item">
+                <div class="criterion-top">
+                  <span class="criterion-name">① 承受最大震度係數 S</span>
+                  <span class="criterion-score" id="seismic-s-badge">0 級</span>
+                </div>
+                <p class="criterion-desc">輸入完整撐過的最高震度階段（如 1–7 級，或振動台 PGA／頻率數值；未撐過第 1 階填 0）</p>
+                <input type="number" id="seismic-intensity" class="text-input" min="0" max="1000" step="0.1" value="3" required />
+                <div class="preset-row" id="seismic-s-presets">
+                  <button type="button" class="preset-btn" data-s="0">未撐過 0</button>
+                  <button type="button" class="preset-btn" data-s="1">1 級</button>
+                  <button type="button" class="preset-btn" data-s="2">2 級</button>
+                  <button type="button" class="preset-btn" data-s="3">3 級</button>
+                  <button type="button" class="preset-btn" data-s="4">4 級</button>
+                  <button type="button" class="preset-btn" data-s="5">5 級</button>
+                  <button type="button" class="preset-btn" data-s="6">6 級</button>
+                  <button type="button" class="preset-btn" data-s="7">7 級</button>
+                </div>
+              </div>
+
+              <div class="criterion-item mt-md">
+                <div class="criterion-top">
+                  <span class="criterion-name">② 有效結構高度 H（公分 cm）</span>
+                  <span class="criterion-score" id="seismic-h-badge">15.0 cm</span>
+                </div>
+                <p class="criterion-desc">量測主體承重屋頂／屋簷高度（不含單根裝飾煙囪、旗桿或插上去的餅乾片）</p>
+                <input type="number" id="seismic-height" class="text-input" min="0" max="200" step="0.1" value="15" required />
+                <label class="hint-text" style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;">
+                  <input type="checkbox" id="seismic-low-penalty" checked />
+                  <span>啟用防矮屋機制：主結構高度低於 10 cm 時，高度權重打 8 折（× 0.8）</span>
+                </label>
+              </div>
+
+              <div class="criterion-item mt-md">
+                <div class="criterion-top">
+                  <span class="criterion-name">③ 中空結構係數 K（防實心磚作弊）</span>
+                  <span class="criterion-score" id="seismic-k-badge">× 1.0</span>
+                </div>
+                <p class="criterion-desc">檢核是否為真正中空建築（例如老師拿乒乓球或 5×5 cm 小方塊能放進屋內）</p>
+                <select id="seismic-hollow" class="select-input">
+                  <option value="1.0">🏠 完整中空建築（四面牆＋屋頂有室內空間）— × 1.0</option>
+                  <option value="0.7">🧱 半實心結構（內部填滿大量糖霜或餅乾支撐）— × 0.7</option>
+                  <option value="0.5">🧊 完全實心堆疊（實心磚塊、無室內空間）— × 0.5</option>
+                </select>
+              </div>
+
+              <div class="total-preview-box">
+                <div>
+                  <span style="display:block;font-size:13px;">抗震原始分 P = S × 有效H × K</span>
+                  <span class="hint-text" id="seismic-formula-detail">3 × 15.0 × 1.0</span>
+                </div>
+                <strong id="seismic-preview-raw">45.00</strong>
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="seismic-comment">測試紀錄備註（選填）</label>
+                <textarea id="seismic-comment" class="text-input" rows="2" placeholder="例如：撐過 5 級 30 秒，第 6 級第 8 秒屋頂移位"></textarea>
+              </div>
+
+              <button type="submit" id="seismic-submit-btn" class="btn btn-primary btn-full" disabled>
+                💾 儲存此組抗震力學成績
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
+          <div class="card-header-row">
+            <h3 class="card-title">📊 各組抗震力學即時榜（依原始分 P 標準化為 100 分）</h3>
+            <span class="hint-text">全場最高原始分＝100 分，其餘組別等比例換算</span>
+          </div>
+          <div id="seismic-overview-grid" class="overview-grid"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== 4. 教師後台：成績總覽、排行與揭曉 ==================== -->
     <section id="tab-results" class="tab-panel" aria-labelledby="results-heading">
       <!-- 教師後台密碼驗證區 -->
@@ -407,6 +538,19 @@
           <div id="team-names-editor" class="team-names-grid mt-md"></div>
         </details>
 
+        <!-- 總成績計分模式切換 -->
+        <div class="card mb-md ranking-mode-bar">
+          <div>
+            <strong>⚖️ 排行榜計分模式：</strong>
+            <span class="hint-text" id="ranking-mode-desc">美感外觀 100%（學生 20% + AI 20% + 教師 60%），抗震力學並列參考</span>
+          </div>
+          <div class="mode-btn-group" role="group" aria-label="排行榜計分模式">
+            <button type="button" class="btn btn-outline mode-btn active" data-rank-mode="aesthetic">🎨 美感 100%</button>
+            <button type="button" class="btn btn-outline mode-btn" data-rank-mode="combined">🏛️ 三分力學七分甜 (30%+70%)</button>
+            <button type="button" class="btn btn-outline mode-btn" data-rank-mode="seismic">🌊 純抗震力學 100%</button>
+          </div>
+        </div>
+
         <!-- 前三名榮譽榜 -->
         <div id="podium-section" class="podium-grid"></div>
 
@@ -426,7 +570,8 @@
                   <th>學生評分 (20%)</th>
                   <th>AI 美感 (20%)</th>
                   <th>教師評分 (60%)</th>
-                  <th>加權總分</th>
+                  <th>抗震力學 (P→100)</th>
+                  <th id="results-total-col-header">加權總分</th>
                   <th>狀態</th>
                 </tr>
               </thead>
@@ -468,6 +613,14 @@
             <span class="award-badge award-top2">4. 🥈 第二名</span>
             <span class="hint-text">→</span>
             <span class="award-badge award-top1">5. 🥇 第一名</span>
+          </div>
+          <div class="reveal-launcher-actions" style="margin-bottom:14px;">
+            <label class="field-label" for="reveal-mode-select" style="margin:auto 6px auto 0;">本次揭曉榜單：</label>
+            <select id="reveal-mode-select" class="select-input" style="max-width:300px;">
+              <option value="aesthetic">🎨 美感外觀總成績（學生20%+AI20%+教師60%）</option>
+              <option value="combined">🏛️ 三分力學七分甜綜合（抗震30%＋美感70%）</option>
+              <option value="seismic">🌊 最佳抗震力學排行（S × H × K）</option>
+            </select>
           </div>
           <div class="reveal-launcher-actions">
             <button type="button" id="open-reveal-btn" class="btn btn-reveal btn-lg">🎉 啟動全螢幕成績揭曉</button>
@@ -552,6 +705,6 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <canvas id="ai-analysis-canvas" hidden></canvas>
-  <script src="app.js?v=20261222a"></script>
+  <script src="app.js?v=20261222b"></script>
 </body>
 </html>
