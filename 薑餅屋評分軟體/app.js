@@ -3,6 +3,7 @@
 
   const STORAGE_KEY = "gingerbread_contest_v2";
   const FIREBASE_URL_STORAGE_KEY = "gingerbread_firebase_db_url";
+  const GEMINI_KEY_STORAGE_KEY = "gingerbread_gemini_api_key";
   // 若要固定綁定雲端即時資料庫（部署至 GitHub Pages 用），請將 Firebase Realtime Database 網址貼在下方引號內：
   // 例如：const FIREBASE_DB_URL = "https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app";
   const FIREBASE_DB_URL = "";
@@ -960,37 +961,48 @@
 請用親切具體像真人評審的繁體中文撰寫約 80~120 字的 comment 總評，嚴格只回傳 JSON：
 {"difficulty": 18, "color": 19, "overall": 18, "creativity": 17, "comment": "..."}`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: mimeType, data: base64 } },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.35,
-          },
-        }),
-      }
-    );
+    const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    let json = null;
+    let lastError = "";
 
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
+    for (const model of modelsToTry) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: base64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.35,
+            },
+          }),
+        }
+      );
+
+      if (res.ok) {
+        json = await res.json();
+        break;
+      }
+      lastError = `HTTP ${res.status}`;
       try {
         const errJson = await res.json();
-        if (errJson?.error?.message) detail = `${res.status}: ${errJson.error.message}`;
+        if (errJson?.error?.message) lastError = `${res.status}: ${errJson.error.message}`;
       } catch {}
-      throw new Error(detail);
     }
-    const json = await res.json();
+
+    if (!json) throw new Error(lastError || "無法連線至 Gemini API");
     const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("無法解析 AI 回傳格式");
@@ -2195,6 +2207,27 @@
     renderResults();
     showToast("已重設所有競賽評分資料", "info");
   });
+
+  // 記住主辦端本機的 Gemini API Key（僅存於此瀏覽器，絕不外傳）
+  const geminiKeyInput = document.getElementById("gemini-api-key");
+  if (geminiKeyInput) {
+    try {
+      const savedKey = localStorage.getItem(GEMINI_KEY_STORAGE_KEY) || "";
+      if (savedKey.startsWith("AIza") || savedKey.startsWith("AQ.")) {
+        geminiKeyInput.value = savedKey;
+      }
+    } catch {}
+    geminiKeyInput.addEventListener("change", () => {
+      const val = geminiKeyInput.value.trim();
+      if (!val) {
+        localStorage.removeItem(GEMINI_KEY_STORAGE_KEY);
+        showToast("已清除本機儲存的 Gemini API Key", "info");
+      } else if (val.startsWith("AIza") || val.startsWith("AQ.")) {
+        localStorage.setItem(GEMINI_KEY_STORAGE_KEY, val);
+        showToast("已於本機瀏覽器記住 Gemini API Key，下次開啟免重貼！", "success");
+      }
+    });
+  }
 
   // ==================== Firebase Config UI ====================
   const firebaseUrlInput = document.getElementById("firebase-url-input");
