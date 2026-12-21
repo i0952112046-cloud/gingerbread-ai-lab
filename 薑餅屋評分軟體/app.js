@@ -6,7 +6,7 @@
   const GEMINI_KEY_STORAGE_KEY = "gingerbread_gemini_api_key";
   // 若要固定綁定雲端即時資料庫（部署至 GitHub Pages 用），請將 Firebase Realtime Database 網址貼在下方引號內：
   // 例如：const FIREBASE_DB_URL = "https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app";
-  const FIREBASE_DB_URL = "";
+  const FIREBASE_DB_URL = "https://gingerbread-contest-2026-default-rtdb.asia-southeast1.firebasedatabase.app";
   const TEACHER_PASSWORD = "teacher888";
   const DEFAULT_TEAMS = [
     "汪汪隊力大工（營建）",
