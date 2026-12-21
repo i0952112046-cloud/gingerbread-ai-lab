@@ -105,7 +105,7 @@
       aiScores: {},
       // teacherScores[teacherName][teamId] = { scores: {...}, total, comment, updatedAt }
       teacherScores: {},
-      // seismicScores[teamId] = { intensity, height, hollowFactor, lowHeightPenalty, rawScore, comment, updatedAt }
+      // seismicScores[teamId] = { intensity, height, comment, updatedAt }
       seismicScores: {},
     };
   }
@@ -343,23 +343,17 @@
     }
   }
 
+  const SEISMIC_WEIGHT_INTENSITY = 0.7;
+  const SEISMIC_WEIGHT_HEIGHT = 0.3;
+
   function sanitizeSeismicRecord(raw) {
     if (!raw || typeof raw !== "object") return null;
     const src = raw.seismic && typeof raw.seismic === "object" ? raw.seismic : raw;
     const intensity = Math.max(0, Math.min(1000, safeNum(src.intensity, 0)));
     const height = Math.max(0, Math.min(200, safeNum(src.height, 0)));
-    const hfRaw = safeNum(src.hollowFactor, 1.0);
-    const hollowFactor = hfRaw <= 0.55 ? 0.5 : (hfRaw <= 0.8 ? 0.7 : 1.0);
-    const lowHeightPenalty = src.lowHeightPenalty !== false;
-    const effectiveH = lowHeightPenalty && height < 10 ? height * 0.8 : height;
-    const rawScore = Number((intensity * effectiveH * hollowFactor).toFixed(2));
     return {
       intensity,
       height,
-      hollowFactor,
-      lowHeightPenalty,
-      effectiveH: Number(effectiveH.toFixed(2)),
-      rawScore,
       comment: typeof raw.comment === "string" ? raw.comment : "",
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
     };
@@ -1221,9 +1215,6 @@
       seismic: {
         intensity: safeNum(rec?.intensity, 0),
         height: safeNum(rec?.height, 0),
-        hollowFactor: safeNum(rec?.hollowFactor, 1.0),
-        lowHeightPenalty: rec?.lowHeightPenalty !== false,
-        rawScore: safeNum(rec?.rawScore, 0),
       },
       comment: String(rec?.comment || ""),
       updatedAt: rec?.updatedAt || fallbackTime,
@@ -2025,29 +2016,48 @@
     showToast(`已儲存教師評分：「${getTeamName(tid)}」${total} 分`, "success");
   });
 
-  // ==================== 3.5 抗震力學評分（教師限定，推薦公式 P = S × H × K） ====================
+  // ==================== 3.5 抗震力學評分（教師限定，震度 70% ＋ 高度 30% 分開加權相加） ====================
   const seismicLoginCard = document.getElementById("seismic-login-card");
   const seismicWorkspace = document.getElementById("seismic-workspace");
   const seismicTargetSelect = document.getElementById("seismic-target-team");
   const seismicIntensityInput = document.getElementById("seismic-intensity");
   const seismicHeightInput = document.getElementById("seismic-height");
-  const seismicLowPenaltyCheck = document.getElementById("seismic-low-penalty");
-  const seismicHollowSelect = document.getElementById("seismic-hollow");
   const seismicCommentInput = document.getElementById("seismic-comment");
   const seismicSubmitBtn = document.getElementById("seismic-submit-btn");
 
-  function getSeismicMaxRaw() {
-    const raws = Object.values(state.seismicScores || {}).map((r) => safeNum(r?.rawScore, 0));
-    return raws.length > 0 ? Math.max(...raws) : 0;
+  function getSeismicExtremes(excludeTeamId = null, extraIntensity = null, extraHeight = null) {
+    let maxIntensity = 0;
+    let maxHeight = 0;
+    Object.entries(state.seismicScores || {}).forEach(([tid, rec]) => {
+      if (excludeTeamId !== null && Number(tid) === Number(excludeTeamId)) return;
+      if (!rec) return;
+      maxIntensity = Math.max(maxIntensity, safeNum(rec.intensity, 0));
+      maxHeight = Math.max(maxHeight, safeNum(rec.height, 0));
+    });
+    if (extraIntensity !== null) maxIntensity = Math.max(maxIntensity, safeNum(extraIntensity, 0));
+    if (extraHeight !== null) maxHeight = Math.max(maxHeight, safeNum(extraHeight, 0));
+    return { maxIntensity, maxHeight };
+  }
+
+  function computeSeismicBreakdown(intensity, height, maxIntensity, maxHeight) {
+    const s = Math.max(0, safeNum(intensity, 0));
+    const h = Math.max(0, safeNum(height, 0));
+    const intensityScore = maxIntensity > 0 ? Number(((s / maxIntensity) * 100).toFixed(2)) : 0;
+    const heightScore = maxHeight > 0 ? Number(((h / maxHeight) * 100).toFixed(2)) : 0;
+    const total = Number((intensityScore * SEISMIC_WEIGHT_INTENSITY + heightScore * SEISMIC_WEIGHT_HEIGHT).toFixed(2));
+    return { intensityScore, heightScore, total, maxIntensity, maxHeight };
+  }
+
+  function getSeismicBreakdown(teamId) {
+    const rec = state.seismicScores?.[teamId] || null;
+    if (!rec) return null;
+    const { maxIntensity, maxHeight } = getSeismicExtremes();
+    return computeSeismicBreakdown(rec.intensity, rec.height, maxIntensity, maxHeight);
   }
 
   function getNormalizedSeismicScore(teamId) {
-    const rec = state.seismicScores?.[teamId] || null;
-    if (!rec) return null;
-    const raw = safeNum(rec.rawScore, 0);
-    if (raw <= 0) return 0;
-    const maxRaw = getSeismicMaxRaw();
-    return maxRaw > 0 ? Number(((raw / maxRaw) * 100).toFixed(2)) : 0;
+    const bd = getSeismicBreakdown(teamId);
+    return bd ? bd.total : null;
   }
 
   function unlockSeismicTab() {
@@ -2101,29 +2111,20 @@
   function readSeismicFormValues() {
     const intensity = Math.max(0, Math.min(1000, safeNum(seismicIntensityInput.value, 0)));
     const height = Math.max(0, Math.min(200, safeNum(seismicHeightInput.value, 0)));
-    const lowHeightPenalty = seismicLowPenaltyCheck.checked;
-    const hollowFactor = safeNum(seismicHollowSelect.value, 1.0);
-    const effectiveH = lowHeightPenalty && height < 10 ? height * 0.8 : height;
-    const rawScore = Number((intensity * effectiveH * hollowFactor).toFixed(2));
-    return {
-      intensity,
-      height,
-      lowHeightPenalty,
-      hollowFactor,
-      effectiveH: Number(effectiveH.toFixed(2)),
-      rawScore,
-    };
+    return { intensity, height };
   }
 
   function updateSeismicPreview() {
     const v = readSeismicFormValues();
+    const editingTid = Number(seismicTargetSelect.value) || null;
+    const { maxIntensity, maxHeight } = getSeismicExtremes(editingTid, v.intensity, v.height);
+    const bd = computeSeismicBreakdown(v.intensity, v.height, maxIntensity, maxHeight);
+
     document.getElementById("seismic-s-badge").textContent = `${v.intensity} 級`;
-    document.getElementById("seismic-h-badge").textContent =
-      v.lowHeightPenalty && v.height < 10 ? `${v.height.toFixed(1)} cm（矮屋×0.8 → ${v.effectiveH.toFixed(1)}）` : `${v.height.toFixed(1)} cm`;
-    document.getElementById("seismic-k-badge").textContent = `× ${v.hollowFactor.toFixed(1)}`;
+    document.getElementById("seismic-h-badge").textContent = `${v.height.toFixed(1)} cm`;
     document.getElementById("seismic-formula-detail").textContent =
-      `${v.intensity} × ${v.effectiveH.toFixed(1)} × ${v.hollowFactor.toFixed(1)}`;
-    document.getElementById("seismic-preview-raw").textContent = `${v.rawScore.toFixed(2)} 分`;
+      `震度 (${v.intensity}/${maxIntensity || 0}→${bd.intensityScore.toFixed(1)})×70% ＋ 高度 (${v.height.toFixed(1)}/${maxHeight.toFixed(1)}→${bd.heightScore.toFixed(1)})×30%`;
+    document.getElementById("seismic-preview-raw").textContent = `${bd.total.toFixed(2)} 分`;
 
     document.querySelectorAll("#seismic-s-presets .preset-btn").forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.s) === v.intensity);
@@ -2137,7 +2138,7 @@
     });
   });
 
-  [seismicIntensityInput, seismicHeightInput, seismicLowPenaltyCheck, seismicHollowSelect].forEach((el) => {
+  [seismicIntensityInput, seismicHeightInput].forEach((el) => {
     el.addEventListener("input", updateSeismicPreview);
     el.addEventListener("change", updateSeismicPreview);
   });
@@ -2145,14 +2146,14 @@
   function populateSeismicTeams() {
     if (!isSeismicUnlocked) return;
     const prev = seismicTargetSelect.value;
-    const maxRaw = getSeismicMaxRaw();
 
     seismicTargetSelect.innerHTML =
       `<option value="">-- 請選擇要登錄抗震成績的組別 --</option>` +
       state.teams
         .map((t) => {
           const rec = state.seismicScores?.[t.id];
-          const done = rec ? ` ✓ (P=${safeNum(rec.rawScore).toFixed(1)})` : "";
+          const bd = rec ? getSeismicBreakdown(t.id) : null;
+          const done = rec ? ` ✓ (${bd.total.toFixed(1)}分｜${rec.intensity}級·${rec.height}cm)` : "";
           return `<option value="${safeNum(t.id)}">${escapeHtml(t.name)}${done}</option>`;
         })
         .join("");
@@ -2162,12 +2163,12 @@
     chips.innerHTML = state.teams
       .map((t) => {
         const rec = state.seismicScores?.[t.id];
-        const norm = rec && maxRaw > 0 && rec.rawScore > 0 ? ((rec.rawScore / maxRaw) * 100).toFixed(1) : (rec ? "0.0" : null);
+        const bd = rec ? getSeismicBreakdown(t.id) : null;
         const isActive = Number(seismicTargetSelect.value) === t.id;
         return `
           <button type="button" class="team-chip ${rec ? "scored" : ""} ${isActive ? "active" : ""}" data-team="${safeNum(t.id)}">
             <strong>${escapeHtml(t.name)}</strong>
-            <span class="team-chip-status">${rec ? `P=${safeNum(rec.rawScore).toFixed(1)} (${norm}分)` : "待測試"}</span>
+            <span class="team-chip-status">${rec ? `${bd.total.toFixed(1)} 分（${rec.intensity}級 · ${rec.height}cm）` : "待測試"}</span>
           </button>
         `;
       })
@@ -2191,6 +2192,7 @@
     if (!tid) {
       seismicSubmitBtn.disabled = true;
       document.getElementById("seismic-scoring-subtitle").textContent = "請先選擇左側受測組別";
+      updateSeismicPreview();
       return;
     }
     seismicSubmitBtn.disabled = false;
@@ -2201,14 +2203,10 @@
     if (existing) {
       seismicIntensityInput.value = safeNum(existing.intensity, 3);
       seismicHeightInput.value = safeNum(existing.height, 15);
-      seismicLowPenaltyCheck.checked = existing.lowHeightPenalty !== false;
-      seismicHollowSelect.value = safeNum(existing.hollowFactor, 1.0).toFixed(1);
       seismicCommentInput.value = existing.comment || "";
     } else {
       seismicIntensityInput.value = 3;
       seismicHeightInput.value = 15;
-      seismicLowPenaltyCheck.checked = true;
-      seismicHollowSelect.value = "1.0";
       seismicCommentInput.value = "";
     }
     updateSeismicPreview();
@@ -2225,31 +2223,34 @@
     const doneCount = Object.keys(state.seismicScores || {}).length;
     chip.textContent = `已完成 ${doneCount} / ${TEAM_COUNT} 組`;
 
-    const maxRaw = getSeismicMaxRaw();
+    const { maxIntensity, maxHeight } = getSeismicExtremes();
+    const maxSummaryEl = document.getElementById("seismic-max-summary");
+    if (maxSummaryEl) {
+      maxSummaryEl.textContent =
+        doneCount > 0
+          ? `目前全場最高：震度 ${maxIntensity} 級（＝100分）｜高度 ${maxHeight.toFixed(1)} cm（＝100分）`
+          : "尚未登錄測試數據";
+    }
+
     const list = state.teams
       .map((t) => {
         const rec = state.seismicScores?.[t.id] || null;
-        const norm = rec ? getNormalizedSeismicScore(t.id) : null;
-        return { team: t, rec, norm };
+        const bd = rec ? computeSeismicBreakdown(rec.intensity, rec.height, maxIntensity, maxHeight) : null;
+        return { team: t, rec, bd };
       })
-      .sort((a, b) => (safeNum(b.rec?.rawScore, -1) - safeNum(a.rec?.rawScore, -1)) || (a.team.id - b.team.id));
+      .sort((a, b) => (safeNum(b.bd?.total, -1) - safeNum(a.bd?.total, -1)) || (safeNum(b.rec?.intensity, -1) - safeNum(a.rec?.intensity, -1)) || (a.team.id - b.team.id));
 
     const grid = document.getElementById("seismic-overview-grid");
     grid.innerHTML = list
-      .map(({ team, rec, norm }) => {
-        const hollowText = rec
-          ? (rec.hollowFactor >= 0.95 ? "中空×1.0" : (rec.hollowFactor >= 0.65 ? "半實心×0.7" : "實心×0.5"))
-          : "";
-        return `
-          <div class="overview-card ${rec ? "done" : ""}" data-team="${safeNum(team.id)}">
-            <div class="history-top">
-              <span>${escapeHtml(team.name)}</span>
-              <span class="history-score">${norm !== null ? `${norm.toFixed(1)} 分` : "—"}</span>
-            </div>
-            <div class="history-meta">${rec ? `原始分 P=${safeNum(rec.rawScore).toFixed(1)}（${rec.intensity}級 · ${rec.height}cm · ${hollowText}）` : "尚未進行振動台測試"}</div>
+      .map(({ team, rec, bd }) => `
+        <div class="overview-card ${rec ? "done" : ""}" data-team="${safeNum(team.id)}">
+          <div class="history-top">
+            <span>${escapeHtml(team.name)}</span>
+            <span class="history-score">${bd ? `${bd.total.toFixed(2)} 分` : "—"}</span>
           </div>
-        `;
-      })
+          <div class="history-meta">${rec ? `震度 ${rec.intensity} 級 (${bd.intensityScore.toFixed(0)}分×70%) · 高度 ${rec.height}cm (${bd.heightScore.toFixed(0)}分×30%)` : "尚未進行振動台測試"}</div>
+        </div>
+      `)
       .join("");
 
     grid.querySelectorAll(".overview-card").forEach((card) => {
@@ -2278,7 +2279,8 @@
       try {
         await apiPost("/api/score/seismic", { teamId: tid, record });
         handleSeismicTargetChange();
-        showToast(`已即時同步「${getTeamName(tid)}」抗震原始分 P=${vals.rawScore.toFixed(2)}`, "success");
+        const scoreNow = getNormalizedSeismicScore(tid);
+        showToast(`已即時同步「${getTeamName(tid)}」抗震成績（${vals.intensity}級 · ${vals.height}cm → ${safeNum(scoreNow).toFixed(1)}分）`, "success");
         return;
       } catch (err) {
         showToast(`即時同步失敗：${err.message}`, "error");
@@ -2292,7 +2294,8 @@
     handleSeismicTargetChange();
     renderSeismicOverview();
     renderResults();
-    showToast(`已儲存「${getTeamName(tid)}」抗震原始分 P=${vals.rawScore.toFixed(2)}`, "success");
+    const scoreNow = getNormalizedSeismicScore(tid);
+    showToast(`已儲存「${getTeamName(tid)}」抗震成績（${vals.intensity}級 · ${vals.height}cm → ${safeNum(scoreNow).toFixed(1)}分）`, "success");
   });
 
   // ==================== 4. Teacher Backend: Results, Awards & Reveal ====================
@@ -2511,8 +2514,8 @@
         descEl.textContent = "三分力學七分甜綜合模式：抗震力學 30% ＋ 美感外觀（學生20%+AI20%+教師60%）70%";
         colHeader.textContent = "綜合總分 (30%+70%)";
       } else if (rankingMode === "seismic") {
-        descEl.textContent = "純抗震力學模式：依推薦公式 P = S × H × K 標準化為 100 分排名（最佳抗震王）";
-        colHeader.textContent = "抗震標準分";
+        descEl.textContent = "純抗震力學模式：通過震度 70% ＋ 作品高度 30%（各自換算滿分 100 分加權相加）";
+        colHeader.textContent = "抗震總分";
       } else {
         descEl.textContent = "美感外觀 100%（學生 20% + AI 20% + 教師 60%），抗震力學並列參考";
         colHeader.textContent = "加權總分";
@@ -2527,7 +2530,8 @@
     const keyTotal = (s) => Math.round(safeNum(s.weightedTotal) * 100);
     const keyTieBreaker = (s) => {
       if (mode === "seismic") {
-        return s.seismicRec ? Math.round(safeNum(s.seismicRec.rawScore) * 100) : -1;
+        // 同分時以「承受較高震度」優先，兩者皆同則並列
+        return s.seismicRec ? Math.round(safeNum(s.seismicRec.intensity) * 100) : -1;
       }
       return s.teacherAvg !== null ? Math.round(safeNum(s.teacherAvg) * 100) : -1;
     };
@@ -2605,9 +2609,10 @@
       (aiScore ?? 0) * WEIGHTS.ai +
       (teacherAvg ?? 0) * WEIGHTS.teacher;
 
-    // 抗震力學（P = S × H × K，全場最高原始分標準化為 100 分）
+    // 抗震力學（震度 70% ＋ 高度 30%，各自依全場最高值換算為滿分 100 分）
     const seismicRec = state.seismicScores?.[teamId] || null;
-    const seismicNorm = getNormalizedSeismicScore(teamId);
+    const seismicBreakdown = getSeismicBreakdown(teamId);
+    const seismicNorm = seismicBreakdown ? seismicBreakdown.total : null;
 
     let weightedTotal = aestheticTotal;
     if (mode === "combined") {
@@ -2634,6 +2639,7 @@
       teacherList,
       aestheticTotal,
       seismicRec,
+      seismicBreakdown,
       seismicNorm,
       weightedTotal,
       isComplete,
@@ -2696,7 +2702,7 @@
         <div class="podium-card rank-${Math.min(3, safeNum(s.rank, idx + 1))}">
           <div class="podium-medal">${medals[Math.min(2, Math.max(0, safeNum(s.rank, idx + 1) - 1))]}</div>
           <div>
-            <div class="hint-text">第 ${safeNum(s.rank)} 名${s.isTie ? "（並列）" : ""}${s.tieBrokenByTeacher ? " · 同分比教師分" : ""}</div>
+            <div class="hint-text">第 ${safeNum(s.rank)} 名${s.isTie ? "（並列）" : ""}${s.tieBrokenByTeacher ? (rankingMode === "seismic" ? " · 同分比震度" : " · 同分比教師分") : ""}</div>
             <div class="podium-team">${escapeHtml(s.name)}</div>
             <div class="podium-score">${safeNum(s.weightedTotal).toFixed(2)} 分</div>
           </div>
@@ -2711,10 +2717,10 @@
         const stText = s.studentAvg !== null ? `${s.studentAvg.toFixed(1)} (${s.studentList.length}票)` : "待評分";
         const aiText = s.aiScore !== null ? `${s.aiScore.toFixed(1)}` : "待評分";
         const tcText = s.teacherAvg !== null ? `${s.teacherAvg.toFixed(1)} (${s.teacherList.length}位)` : "待評分";
-        const seiText = s.seismicRec !== null ? `${safeNum(s.seismicNorm).toFixed(1)} (P=${safeNum(s.seismicRec.rawScore).toFixed(1)})` : "待測試";
+        const seiText = s.seismicRec !== null ? `${safeNum(s.seismicNorm).toFixed(1)} (${s.seismicRec.intensity}級/${s.seismicRec.height}cm)` : "待測試";
         const tieTag = s.isTie
           ? `<span class="tie-badge">並列</span>`
-          : (s.tieBrokenByTeacher ? `<span class="tie-badge">比教師分</span>` : "");
+          : (s.tieBrokenByTeacher ? `<span class="tie-badge">${rankingMode === "seismic" ? "比震度" : "比教師分"}</span>` : "");
         return `
           <tr data-team-id="${safeNum(s.teamId)}">
             <td><strong>#${safeNum(s.rank)}</strong>${tieTag}</td>
@@ -3123,7 +3129,8 @@
       `;
     } else if (justRevealedItems.length === 1) {
       const w = justRevealedItems[0];
-      const tieSuffix = w.isTie ? "（並列）" : (w.tieBrokenByTeacher ? "（同分比教師分）" : "");
+      const activeRevealMode = document.getElementById("reveal-mode-select")?.value || "aesthetic";
+      const tieSuffix = w.isTie ? "（並列）" : (w.tieBrokenByTeacher ? (activeRevealMode === "seismic" ? "（同分比震度）" : "（同分比教師分）") : "");
       tierBadge.textContent = w.award.tierTitle;
       cardContent.innerHTML = `
         <div class="reveal-winner-rank">${escapeHtml(w.award.label)}（總名次 第 ${safeNum(w.rank)} 名${tieSuffix}）</div>
@@ -3307,7 +3314,7 @@
       rankingMode === "combined"
         ? "三分力學七分甜綜合總分（抗震 30% + 美感 70%）"
         : rankingMode === "seismic"
-          ? "抗震力學標準分（P = S × H × K → 100 分）"
+          ? "抗震力學總分（震度 70% ＋ 高度 30%）"
           : "美感加權總分（學生 20% + AI 20% + 教師 60%）";
     const body = document.getElementById("modal-body");
     body.innerHTML = `
@@ -3356,10 +3363,10 @@
       </div>
 
       <div class="detail-section">
-        <h4>🌊 抗震力學（推薦公式 P = S × H × K）</h4>
+        <h4>🌊 抗震力學（震度 70% ＋ 高度 30% 分開加權）</h4>
         ${
-          s.seismicRec
-            ? `<p class="hint-text">• 標準化抗震分：<strong>${safeNum(s.seismicNorm).toFixed(2)} 分</strong>（原始分 P = ${safeNum(s.seismicRec.rawScore).toFixed(2)}：震度 ${safeNum(s.seismicRec.intensity)} × 有效高度 ${safeNum(s.seismicRec.effectiveH).toFixed(1)}cm × 中空係數 ${safeNum(s.seismicRec.hollowFactor).toFixed(1)}）${s.seismicRec.comment ? ` — ${escapeHtml(s.seismicRec.comment)}` : ""}</p>`
+          s.seismicRec && s.seismicBreakdown
+            ? `<p class="hint-text">• 抗震力學總分：<strong>${safeNum(s.seismicNorm).toFixed(2)} 分</strong>（震度 ${safeNum(s.seismicRec.intensity)} 級 → ${safeNum(s.seismicBreakdown.intensityScore).toFixed(1)} 分 × 70% ＋ 高度 ${safeNum(s.seismicRec.height)} cm → ${safeNum(s.seismicBreakdown.heightScore).toFixed(1)} 分 × 30%）${s.seismicRec.comment ? ` — ${escapeHtml(s.seismicRec.comment)}` : ""}</p>`
             : `<p class="hint-text">尚未登錄振動台抗震測試數據</p>`
         }
       </div>
@@ -3379,7 +3386,7 @@
     const summaries = getRankedSummaries();
 
     const rows = [
-      ["名次", "獎項", "組別名稱", "學生平均(20%)", "學生票數", "AI美感(20%)", "教師平均(60%)", "教師人數", "美感總分", "抗震原始分(S×H×K)", "抗震標準分(100)", "目前模式總分"],
+      ["名次", "獎項", "組別名稱", "學生平均(20%)", "學生票數", "AI美感(20%)", "教師平均(60%)", "教師人數", "美感總分", "通過震度", "作品高度(cm)", "抗震總分(70%+30%)", "目前模式總分"],
       ...summaries.map((s) => [
         s.isTie ? `${s.rank} (並列)` : s.rank,
         s.award.label,
@@ -3390,7 +3397,8 @@
         s.teacherAvg !== null ? s.teacherAvg.toFixed(2) : "",
         s.teacherList.length,
         s.aestheticTotal.toFixed(2),
-        s.seismicRec ? safeNum(s.seismicRec.rawScore).toFixed(2) : "",
+        s.seismicRec ? safeNum(s.seismicRec.intensity) : "",
+        s.seismicRec ? safeNum(s.seismicRec.height) : "",
         s.seismicNorm !== null ? safeNum(s.seismicNorm).toFixed(2) : "",
         s.weightedTotal.toFixed(2),
       ]),
