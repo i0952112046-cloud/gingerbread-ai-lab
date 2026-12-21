@@ -1,6 +1,6 @@
 // ==========================================================================
-// 三分力學七分甜 — 老師後台管理系統核心模組
-// 預設密碼：teacher888（支援修改密碼、各組成果彙整、全班總磚數備料統計、CSV 匯出、雲端 Webhook）
+// 三分力學七分甜 — 老師後台管理系統核心模組（支援 Netlify Blobs 雲端即時同步 ＋ 本機備援）
+// 預設密碼：teacher888
 // ==========================================================================
 
 import { BOX_CONSTRAINTS, BRICK_SPEC } from './constants.js';
@@ -10,7 +10,12 @@ const KEY_SUBMISSIONS = 'gingerbread_class_submissions_v1';
 const KEY_COURSE_CFG = 'gingerbread_course_config_v1';
 const DEFAULT_PASS = 'teacher888';
 
-// --- IndexedDB 大容量報告圖卡儲存（可輕鬆儲存全班數十組高畫質認證報告）---
+// 雲端模式偵測狀態（上線 Netlify 後自動啟用 /api/*，本機靜態伺服器自動降級本機模式）
+let cloudAvailable = false;
+let cloudChecked = false;
+let activeAdminPass = '';
+
+// --- IndexedDB 本機大容量報告儲存（離線／本機預覽備援）---
 const IDB_NAME = 'gingerbread_reports_db_v1';
 const IDB_STORE = 'reports';
 
@@ -45,7 +50,7 @@ async function saveReportImageToDB(id, dataUrl) {
   }
 }
 
-export async function loadReportImageFromDB(id) {
+async function loadReportImageFromLocalDB(id) {
   try {
     const db = await openReportDB();
     if (!db) return null;
@@ -78,26 +83,133 @@ async function clearReportImagesInDB() {
   } catch { /* ignore */ }
 }
 
-export function getAdminPassword() {
+// --- 雲端 API 偵測與呼叫封裝 ---
+export function isCloudEnabled() {
+  return cloudAvailable;
+}
+
+export async function initCloudConnection() {
+  if (cloudChecked) return cloudAvailable;
+  cloudChecked = true;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const res = await fetch('/api/health', { signal: ctrl.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (res.ok) {
+      const json = await res.json();
+      cloudAvailable = Boolean(json?.cloud);
+    }
+  } catch {
+    cloudAvailable = false;
+  }
+
+  // 若雲端已啟用，主動同步老師在雲端設定的課程規範給所有學生手機！
+  if (cloudAvailable) {
+    try {
+      const res = await fetch('/api/config', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.config) {
+          localStorage.setItem(KEY_COURSE_CFG, JSON.stringify(json.config));
+          applyCourseConfigToConstants(json.config);
+        }
+      }
+    } catch { /* fallback to local config */ }
+  }
+
+  return cloudAvailable;
+}
+
+function authHeaders() {
+  return {
+    'content-type': 'application/json',
+    'x-admin-password': activeAdminPass
+  };
+}
+
+// --- 管理員密碼驗證與變更（優先雲端，本機備援）---
+export function getLocalAdminPassword() {
   return localStorage.getItem(KEY_ADMIN_PASS) || DEFAULT_PASS;
 }
 
-export function verifyAdminPassword(input) {
-  return String(input || '').trim() === getAdminPassword();
+export async function verifyAdminPassword(input) {
+  const pass = String(input || '').trim();
+  if (!pass) return false;
+  await initCloudConnection();
+
+  if (cloudAvailable) {
+    try {
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'verify', password: pass })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        activeAdminPass = pass;
+        return true;
+      }
+      return false;
+    } catch {
+      // 網路異常退回本機驗證
+    }
+  }
+
+  if (pass === getLocalAdminPassword()) {
+    activeAdminPass = pass;
+    return true;
+  }
+  return false;
 }
 
-export function updateAdminPassword(newPass) {
+export function clearActiveAdminSession() {
+  activeAdminPass = '';
+}
+
+export async function updateAdminPassword(newPass) {
   const clean = String(newPass || '').trim();
   if (clean.length < 4) return { ok: false, message: '新密碼長度至少需 4 個字元' };
+
+  if (cloudAvailable) {
+    try {
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ action: 'change', newPassword: clean })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        return { ok: false, message: json.error || '雲端更新密碼失敗' };
+      }
+      activeAdminPass = clean;
+      localStorage.setItem(KEY_ADMIN_PASS, clean);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: `網路錯誤：${e.message}` };
+    }
+  }
+
   localStorage.setItem(KEY_ADMIN_PASS, clean);
+  activeAdminPass = clean;
   return { ok: true };
 }
 
-export function resetAdminPassword() {
+export async function resetAdminPassword() {
+  if (cloudAvailable) {
+    try {
+      await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ action: 'reset' })
+      });
+    } catch { /* ignore */ }
+  }
   localStorage.removeItem(KEY_ADMIN_PASS);
+  activeAdminPass = DEFAULT_PASS;
 }
 
-// --- 課程可調參數（裝箱限界、夾具內縮、備料損耗率、強制報到、Google Sheet Webhook）---
+// --- 課程可調參數 ---
 export function getCourseConfig() {
   const defaults = {
     boardWidth: BOX_CONSTRAINTS.boardWidth,
@@ -109,14 +221,11 @@ export function getCourseConfig() {
     webhookUrl: ''
   };
   try {
-    // 支援網址列自動帶入老師設定的雲端彙整連結 (?webhook=...)
     const params = new URLSearchParams(window.location.search);
     const urlWebhook = params.get('webhook');
     const saved = JSON.parse(localStorage.getItem(KEY_COURSE_CFG) || '{}');
     const merged = { ...defaults, ...saved };
-    if (urlWebhook && !saved.webhookUrl) {
-      merged.webhookUrl = urlWebhook;
-    }
+    if (urlWebhook && !saved.webhookUrl) merged.webhookUrl = urlWebhook;
     return merged;
   } catch {
     return defaults;
@@ -133,7 +242,7 @@ export function applyCourseConfigToConstants(cfg) {
   BRICK_SPEC.bufferRatio = Math.max(0, Math.min(0.35, (Number(cfg.bufferPercent) || 10) / 100));
 }
 
-export function saveCourseConfig(cfg) {
+export async function saveCourseConfig(cfg) {
   const clean = {
     boardWidth: Math.max(12, Math.min(30, Number(cfg.boardWidth) || 19.5)),
     boardDepth: Math.max(12, Math.min(30, Number(cfg.boardDepth) || 19.5)),
@@ -145,23 +254,36 @@ export function saveCourseConfig(cfg) {
   };
   localStorage.setItem(KEY_COURSE_CFG, JSON.stringify(clean));
   applyCourseConfigToConstants(clean);
+
+  if (cloudAvailable && activeAdminPass) {
+    try {
+      await fetch('/api/config', {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify(clean)
+      });
+    } catch (e) {
+      console.warn('雲端課程規範儲存失敗：', e);
+    }
+  }
   return clean;
 }
 
-export function resetCourseConfig() {
-  localStorage.removeItem(KEY_COURSE_CFG);
-  BOX_CONSTRAINTS.boardWidth = 19.5;
-  BOX_CONSTRAINTS.boardDepth = 19.5;
-  BOX_CONSTRAINTS.maxHeight = 30.0;
-  BOX_CONSTRAINTS.clampMarginX = 3.0;
-  BOX_CONSTRAINTS.maxBuildWidth = 13.5;
-  BOX_CONSTRAINTS.maxBuildDepth = 19.5;
-  BRICK_SPEC.bufferRatio = 0.10;
-  return getCourseConfig();
+export async function resetCourseConfig() {
+  const defaults = {
+    boardWidth: 19.5,
+    boardDepth: 19.5,
+    maxHeight: 30.0,
+    clampMarginX: 3.0,
+    bufferPercent: 10,
+    requireStudentInfo: false,
+    webhookUrl: ''
+  };
+  return saveCourseConfig(defaults);
 }
 
-// --- 學生組別提交紀錄管理 ---
-export function loadSubmissions() {
+// --- 學生組別提交紀錄管理（雲端 Netlify Blobs 為主 ＋ 本機備援）---
+export function loadLocalSubmissions() {
   try {
     const arr = JSON.parse(localStorage.getItem(KEY_SUBMISSIONS) || '[]');
     return Array.isArray(arr) ? arr : [];
@@ -170,24 +292,60 @@ export function loadSubmissions() {
   }
 }
 
-function saveSubmissions(list) {
+function saveLocalSubmissions(list) {
   try {
     localStorage.setItem(KEY_SUBMISSIONS, JSON.stringify(list));
   } catch (err) {
-    // 若照片縮圖過大超出 localStorage 配額，自動精簡最舊紀錄的圖片後再存
-    const slim = list.map((item, idx) => idx > 4 ? { ...item, groupPhotoThumb: null, modelThumb: null } : item);
+    const slim = list.map((item, idx) => idx > 4 ? { ...item, groupPhotoThumb: null, modelThumb: null, reportCardThumb: null } : item);
     try {
       localStorage.setItem(KEY_SUBMISSIONS, JSON.stringify(slim));
     } catch {
-      console.warn('localStorage 空間不足，無法儲存更多縮圖', err);
+      console.warn('localStorage 空間不足', err);
     }
   }
 }
 
-/**
- * 壓縮圖片為輕量縮圖以安全儲存於後台清單
- */
-async function createThumbnail(dataUrl, maxW = 320) {
+export async function fetchSubmissions() {
+  await initCloudConnection();
+  if (cloudAvailable && activeAdminPass) {
+    try {
+      const res = await fetch('/api/submissions', {
+        headers: authHeaders(),
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json.submissions)) {
+          return { submissions: json.submissions, source: 'cloud' };
+        }
+      }
+    } catch (e) {
+      console.warn('讀取雲端繳交紀錄失敗，改顯示本機快取：', e);
+    }
+  }
+  return { submissions: loadLocalSubmissions(), source: 'local' };
+}
+
+export async function loadReportImageById(id) {
+  await initCloudConnection();
+  if (cloudAvailable && activeAdminPass) {
+    try {
+      const res = await fetch(`/api/report/${encodeURIComponent(id)}`, {
+        headers: authHeaders(),
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.dataUrl) return json.dataUrl;
+      }
+    } catch (e) {
+      console.warn('雲端讀取報告圖檔失敗：', e);
+    }
+  }
+  return loadReportImageFromLocalDB(id);
+}
+
+async function createThumbnail(dataUrl, maxW = 320, quality = 0.72) {
   if (!dataUrl) return null;
   return new Promise((resolve) => {
     const img = new Image();
@@ -197,15 +355,30 @@ async function createThumbnail(dataUrl, maxW = 320) {
       c.width = Math.round(img.width * scale);
       c.height = Math.round(img.height * scale);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', 0.72));
+      resolve(c.toDataURL('image/jpeg', quality));
     };
     img.onerror = () => resolve(null);
     img.src = dataUrl;
   });
 }
 
+function stableTeamKey(studentId, teamName) {
+  const s = `${String(studentId || '').trim()}_${String(teamName || '').trim()}`;
+  if (!studentId || studentId === '未填學號') {
+    return `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+  // 產生安全的 ASCII 鍵值，讓同一組重複修改後再次提交會自動覆蓋更新成最新版本
+  let hash = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const cleanId = String(studentId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 16) || 'stu';
+  return `sub_${cleanId}_${(hash >>> 0).toString(36)}`;
+}
+
 /**
- * 記錄一筆學生組別成果（並若有設定 Google Apps Script Webhook 則同步送往雲端試算表）
+ * 記錄一筆學生組別成果（優先寫入 Netlify Blobs 雲端讓老師後台即時可見，並同時存本機與選配 Google 試算表）
  */
 export async function recordStudentSubmission({
   studentInfo,
@@ -218,11 +391,13 @@ export async function recordStudentSubmission({
   model3DDataUrl,
   reportCardDataUrl
 }) {
+  await initCloudConnection();
+
   const [groupPhotoThumb, modelThumb, reportCardThumb, reportCardStored] = await Promise.all([
-    createThumbnail(groupPhotoDataUrl, 340),
-    createThumbnail(model3DDataUrl, 300),
-    createThumbnail(reportCardDataUrl, 200),
-    createThumbnail(reportCardDataUrl, 960)
+    createThumbnail(groupPhotoDataUrl, 280, 0.72),
+    createThumbnail(model3DDataUrl, 260, 0.72),
+    createThumbnail(reportCardDataUrl, 190, 0.72),
+    createThumbnail(reportCardDataUrl, 960, 0.84)
   ]);
 
   let testSummary = `預估耐受 ${analysis.maxMachineG} g / ${analysis.maxSurvived.label}`;
@@ -236,13 +411,18 @@ export async function recordStudentSubmission({
     }
   }
 
+  const teamNameClean = (studentInfo.teamName || '').trim() || '未填隊名';
+  const studentIdClean = (studentInfo.studentId || '').trim() || '未填學號';
+  const entryId = stableTeamKey(studentIdClean, teamNameClean);
+
   const entry = {
-    id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: entryId,
+    createdAtTs: Date.now(),
     submittedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
     program: studentInfo.program || '餐飲學程',
-    teamName: (studentInfo.teamName || '').trim() || '未填隊名',
+    teamName: teamNameClean,
     studentName: (studentInfo.studentName || '').trim() || '未填姓名',
-    studentId: (studentInfo.studentId || '').trim() || '未填學號',
+    studentId: studentIdClean,
     title: design.title || '薑餅屋',
     roofType: design.roofType,
     orientation: layout.orientation.label,
@@ -267,29 +447,42 @@ export async function recordStudentSubmission({
     modelThumb
   };
 
-  const list = loadSubmissions();
-  // 若同學號＋同隊名重複提交，直接覆蓋更新成最新一次成果
-  const existingIdx = list.findIndex(
-    (x) => x.studentId !== '未填學號' && x.studentId === entry.studentId && x.teamName === entry.teamName
-  );
+  // 1. 優先送到 Netlify Blobs 雲端後端（全班手機即時進老師後台！）
+  let netlifySynced = false;
+  if (cloudAvailable) {
+    try {
+      const res = await fetch('/api/submissions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          entry,
+          reportCardDataUrl: reportCardStored || reportCardDataUrl
+        })
+      });
+      if (res.ok) netlifySynced = true;
+    } catch (e) {
+      console.warn('Netlify 雲端提交失敗：', e);
+    }
+  }
+
+  // 2. 同時保留一份本機備份
+  const list = loadLocalSubmissions();
+  const existingIdx = list.findIndex((x) => x.id === entry.id);
   if (existingIdx >= 0) {
-    entry.id = list[existingIdx].id; // 沿用同 ID 覆蓋 IndexedDB 報告
     entry.teacherGrade = list[existingIdx].teacherGrade || '';
     entry.teacherNote = list[existingIdx].teacherNote || '';
     list[existingIdx] = entry;
   } else {
     list.unshift(entry);
   }
-  saveSubmissions(list);
-
-  // 將高畫質認證報告存入 IndexedDB 供老師後台隨時放大檢視、下載與列印
+  saveLocalSubmissions(list);
   if (reportCardStored || reportCardDataUrl) {
     await saveReportImageToDB(entry.id, reportCardStored || reportCardDataUrl);
   }
 
-  // 若老師有設定雲端試算表 Webhook，背景發送
+  // 3. 若老師另有設定 Google 試算表 Webhook，亦一併備份
   const cfg = getCourseConfig();
-  let cloudSynced = false;
+  let sheetSynced = false;
   if (cfg.webhookUrl) {
     try {
       const payload = { ...entry, groupPhotoThumb: undefined, modelThumb: undefined, reportCardThumb: undefined };
@@ -299,45 +492,74 @@ export async function recordStudentSubmission({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      cloudSynced = true;
+      sheetSynced = true;
     } catch (e) {
-      console.warn('雲端試算表同步失敗：', e);
+      console.warn('Google 試算表同步失敗：', e);
     }
   }
 
-  return { entry, cloudSynced };
+  return { entry, cloudSynced: netlifySynced || sheetSynced, netlifySynced };
 }
 
-export function updateSubmissionFeedback(id, { teacherGrade, teacherNote }) {
-  const list = loadSubmissions();
+export async function updateSubmissionFeedback(id, { teacherGrade, teacherNote }) {
+  if (cloudAvailable && activeAdminPass) {
+    try {
+      await fetch(`/api/submissions/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify({ teacherGrade, teacherNote })
+      });
+    } catch (e) {
+      console.warn('雲端更新評分失敗：', e);
+    }
+  }
+  const list = loadLocalSubmissions();
   const target = list.find((item) => item.id === id);
-  if (!target) return false;
-  if (teacherGrade !== undefined) target.teacherGrade = String(teacherGrade).trim();
-  if (teacherNote !== undefined) target.teacherNote = String(teacherNote).trim();
-  saveSubmissions(list);
+  if (target) {
+    if (teacherGrade !== undefined) target.teacherGrade = String(teacherGrade).trim();
+    if (teacherNote !== undefined) target.teacherNote = String(teacherNote).trim();
+    saveLocalSubmissions(list);
+  }
   return true;
 }
 
-export function deleteSubmission(id) {
+export async function deleteSubmission(id) {
+  if (cloudAvailable && activeAdminPass) {
+    try {
+      await fetch(`/api/submissions/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+    } catch (e) {
+      console.warn('雲端刪除失敗：', e);
+    }
+  }
   deleteReportImageFromDB(id);
-  const list = loadSubmissions().filter((item) => item.id !== id);
-  saveSubmissions(list);
+  const list = loadLocalSubmissions().filter((item) => item.id !== id);
+  saveLocalSubmissions(list);
   return list;
 }
 
-export function clearAllSubmissions() {
+export async function clearAllSubmissions() {
+  if (cloudAvailable && activeAdminPass) {
+    try {
+      await fetch('/api/submissions', {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+    } catch (e) {
+      console.warn('雲端清空失敗：', e);
+    }
+  }
   clearReportImagesInDB();
   localStorage.removeItem(KEY_SUBMISSIONS);
 }
 
-/**
- * 載入 3 組課堂示範資料供老師測試後台統計與匯出功能
- */
-export function seedDemoSubmissions() {
-  const existing = loadSubmissions();
+export async function seedDemoSubmissions() {
   const demos = [
     {
       id: 'demo_1',
+      createdAtTs: Date.now() - 3000,
       submittedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
       program: '餐飲學程',
       teamName: '焦糖糖霜建築隊',
@@ -361,11 +583,14 @@ export function seedDemoSubmissions() {
       testSummary: 'ZH-VB60S 通過 60Hz（12.4g）',
       teacherGrade: '95',
       teacherNote: '扶壁避開夾具區設計極佳，糖霜配比精準！',
+      hasReportCard: false,
+      reportCardThumb: null,
       groupPhotoThumb: null,
       modelThumb: null
     },
     {
       id: 'demo_2',
+      createdAtTs: Date.now() - 2000,
       submittedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
       program: '營建學程',
       teamName: '鋼骨薑餅工程師',
@@ -389,11 +614,14 @@ export function seedDemoSubmissions() {
       testSummary: 'ZH-VB60S 通過 60Hz（14.0g）',
       teacherGrade: '96',
       teacherNote: '內部十字剪力牆結構完整，高頻抗振滿分！',
+      hasReportCard: false,
+      reportCardThumb: null,
       groupPhotoThumb: null,
       modelThumb: null
     },
     {
       id: 'demo_3',
+      createdAtTs: Date.now() - 1000,
       submittedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
       program: '餐飲學程',
       teamName: '童話尖塔甜點屋',
@@ -417,18 +645,30 @@ export function seedDemoSubmissions() {
       testSummary: 'ZH-VB60S 撐過 38.5Hz（42Hz破壞）',
       teacherGrade: '84',
       teacherNote: '造型吸睛，建議實作時降低塔高並加前後扶壁。',
+      hasReportCard: false,
+      reportCardThumb: null,
       groupPhotoThumb: null,
       modelThumb: null
     }
   ];
+
+  if (cloudAvailable) {
+    await Promise.all(
+      demos.map((entry) =>
+        fetch('/api/submissions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ entry })
+        }).catch(() => null)
+      )
+    );
+  }
+  const existing = loadLocalSubmissions();
   const merged = [...demos.filter(d => !existing.some(e => e.id === d.id)), ...existing];
-  saveSubmissions(merged);
+  saveLocalSubmissions(merged);
   return merged;
 }
 
-/**
- * 計算全班統計與總烘焙備料（總磚塊數與糖霜克數）
- */
 export function computeClassSummary(submissions) {
   const totalGroups = submissions.length;
   const culinaryCount = submissions.filter(s => s.program === '餐飲學程').length;
@@ -451,9 +691,6 @@ export function computeClassSummary(submissions) {
   };
 }
 
-/**
- * 匯出全班 Excel 相容 CSV（含 UTF-8 BOM 確保中文完全不亂碼）
- */
 export function exportSubmissionsCsv(submissions) {
   const headers = [
     '提交時間', '所屬學程', '隊名', '姓名', '學號', '作品名稱',
@@ -470,7 +707,6 @@ export function exportSubmissionsCsv(submissions) {
     s.originalScore, s.finalScore, s.grade, s.resonanceHz, s.testSummary, s.teacherGrade, s.teacherNote
   ].map(esc).join(','));
 
-  // 最後附上一列「全班烘焙總備料加總」
   const sum = computeClassSummary(submissions);
   rows.push([
     '【全班加總】', `共 ${sum.totalGroups} 組`, `餐飲 ${sum.culinaryCount} / 營建 ${sum.constructionCount}`, '', '', '',

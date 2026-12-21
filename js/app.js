@@ -16,15 +16,18 @@ import {
 import { Gingerbread3DEngine } from './scene3d.js';
 import { generateGroupReportDataUrl } from './reportCard.js';
 import {
+  initCloudConnection,
+  isCloudEnabled,
   verifyAdminPassword,
+  clearActiveAdminSession,
   updateAdminPassword,
   resetAdminPassword,
   getCourseConfig,
   applyCourseConfigToConstants,
   saveCourseConfig,
   resetCourseConfig,
-  loadSubmissions,
-  loadReportImageFromDB,
+  fetchSubmissions,
+  loadReportImageById,
   recordStudentSubmission,
   updateSubmissionFeedback,
   deleteSubmission,
@@ -91,6 +94,8 @@ const state = {
 let engine3D = null;
 let toastTimer = null;
 let adminSessionAuthed = false;
+let adminPollTimer = null;
+let latestAdminSubmissions = [];
 
 // 即時自拍鏡頭控制
 let liveStream = null;
@@ -1061,9 +1066,11 @@ function bindEvents() {
     });
 
     if (!silent) {
-      showToast(res.cloudSynced
-        ? '📤 已提交成果與完整抗震認證報告給老師（並同步雲端試算表）！'
-        : '📤 已成功提交成果與完整「組別抗震認證報告」給老師！', 3400);
+      showToast(res.netlifySynced
+        ? '☁️ 已即時上傳至老師雲端後台（含完整組別抗震認證報告）！'
+        : (res.cloudSynced
+          ? '📤 已提交成果與完整抗震認證報告給老師（並同步雲端試算表）！'
+          : '📤 已儲存成果與認證報告於本機（正式上線 Netlify 後將自動雲端同步至老師後台）'), 3600);
     }
     return { ...res, model3DDataUrl, reportCardDataUrl };
   };
@@ -1086,11 +1093,28 @@ function bindEvents() {
   });
 
   // ========================================================================
-  // 老師後台管理系統（登入、總覽、規範設定、密碼管理）
+  // 老師後台管理系統（雲端即時同步 Netlify Blobs ＋ 10 秒自動輪詢）
   // ========================================================================
-  const renderAdminDashboard = () => {
-    const allSubs = loadSubmissions();
+  const renderAdminDashboard = async ({ fromPoll = false } = {}) => {
+    // 若老師正在輸入評分或評語，自動輪詢暫時跳過重繪以免打斷打字
+    if (fromPoll && document.activeElement && $('adminSubmissionsList')?.contains(document.activeElement)) {
+      return;
+    }
+
+    const { submissions: allSubs, source } = await fetchSubmissions();
+    latestAdminSubmissions = allSubs;
     const sum = computeClassSummary(allSubs);
+
+    const cloudBadge = $('adminCloudBadge');
+    if (cloudBadge) {
+      if (source === 'cloud') {
+        cloudBadge.className = 'pill-tag safe';
+        cloudBadge.textContent = '☁️ 雲端即時連線中（全班手機跨裝置同步）';
+      } else {
+        cloudBadge.className = 'pill-tag warm';
+        cloudBadge.textContent = '💻 本機預覽模式（推上 Netlify 後自動啟用雲端同步）';
+      }
+    }
 
     $('kpiTotalGroups').textContent = `${sum.totalGroups} 組`;
     $('kpiProgramSplit').textContent = `餐飲 ${sum.culinaryCount} ｜ 營建 ${sum.constructionCount}`;
@@ -1113,7 +1137,7 @@ function bindEvents() {
       listEl.innerHTML = `
         <div style="text-align:center; padding:26px 14px; color:var(--cocoa-muted); background:var(--bg-cream); border-radius:12px; border:1.5px dashed var(--border-warm);">
           <p style="font-weight:800; font-size:0.95rem;">目前尚無符合條件的學生繳交紀錄</p>
-          <p style="font-size:0.8rem; margin-top:4px;">學生在 Part 3 點選「提交成果給老師」或「生成認證報告」後會自動出現在這裡，您也可以點上方「✨ 載入示範班級資料」立即體驗！</p>
+          <p style="font-size:0.8rem; margin-top:4px;">全班學生在各自手機 Part 3 點選「提交成果給老師」或「生成認證報告」後，資料會即時出現在這裡！</p>
         </div>
       `;
     } else {
@@ -1167,7 +1191,8 @@ function bindEvents() {
         `;
 
         const openTeamReport = async (downloadOnly = false) => {
-          const fullUrl = (await loadReportImageFromDB(item.id)) || item.reportCardThumb;
+          showToast('正在載入該組完整抗震認證報告...', 1400);
+          const fullUrl = (await loadReportImageById(item.id)) || item.reportCardThumb;
           if (!fullUrl) {
             showToast('找不到該組的認證報告圖檔');
             return;
@@ -1192,38 +1217,54 @@ function bindEvents() {
         card.querySelector('.open-report-thumb')?.addEventListener('click', () => openTeamReport(false));
         card.querySelector('.dl-report-btn')?.addEventListener('click', () => openTeamReport(true));
 
-        card.querySelector('.save-fb-btn').addEventListener('click', () => {
-          updateSubmissionFeedback(item.id, {
+        card.querySelector('.save-fb-btn').addEventListener('click', async () => {
+          await updateSubmissionFeedback(item.id, {
             teacherGrade: card.querySelector('.sub-grade-input').value,
             teacherNote: card.querySelector('.sub-note-input').value
           });
-          showToast(`已儲存「${item.teamName}」的教師評分與評語！`);
+          showToast(`已雲端儲存「${item.teamName}」的教師評分與評語！`);
         });
-        card.querySelector('.del-sub-btn').addEventListener('click', () => {
-          deleteSubmission(item.id);
-          renderAdminDashboard();
+        card.querySelector('.del-sub-btn').addEventListener('click', async () => {
+          await deleteSubmission(item.id);
+          await renderAdminDashboard();
           showToast('已刪除該筆繳交紀錄');
         });
         listEl.appendChild(card);
       }
     }
 
-    // 同步課程規範表單
-    const cfg = getCourseConfig();
-    $('cfgBoardWidth').value = cfg.boardWidth;
-    $('cfgBoardDepth').value = cfg.boardDepth;
-    $('cfgMaxHeight').value = cfg.maxHeight;
-    $('cfgClampMargin').value = cfg.clampMarginX;
-    $('cfgBufferPct').value = cfg.bufferPercent;
-    $('cfgRequireStudent').checked = cfg.requireStudentInfo;
-    $('cfgWebhookUrl').value = cfg.webhookUrl;
-    $('gasCodeSnippet').textContent = GOOGLE_SHEET_SCRIPT_SAMPLE;
+    if (!fromPoll) {
+      const cfg = getCourseConfig();
+      $('cfgBoardWidth').value = cfg.boardWidth;
+      $('cfgBoardDepth').value = cfg.boardDepth;
+      $('cfgMaxHeight').value = cfg.maxHeight;
+      $('cfgClampMargin').value = cfg.clampMarginX;
+      $('cfgBufferPct').value = cfg.bufferPercent;
+      $('cfgRequireStudent').checked = cfg.requireStudentInfo;
+      $('cfgWebhookUrl').value = cfg.webhookUrl;
+      $('gasCodeSnippet').textContent = GOOGLE_SHEET_SCRIPT_SAMPLE;
+    }
   };
 
-  const openAdminDashboard = () => {
+  const startAdminPolling = () => {
+    clearInterval(adminPollTimer);
+    adminPollTimer = setInterval(() => {
+      if ($('adminDashboardModal').classList.contains('open') && adminSessionAuthed) {
+        renderAdminDashboard({ fromPoll: true });
+      }
+    }, 10000);
+  };
+
+  const stopAdminPolling = () => {
+    clearInterval(adminPollTimer);
+    adminPollTimer = null;
+  };
+
+  const openAdminDashboard = async () => {
     $('adminLoginModal').classList.remove('open');
-    renderAdminDashboard();
     $('adminDashboardModal').classList.add('open');
+    await renderAdminDashboard();
+    startAdminPolling();
   };
 
   const setAdminTab = (tab) => {
@@ -1246,12 +1287,15 @@ function bindEvents() {
     setTimeout(() => $('adminPasswordInput').focus(), 80);
   });
 
-  const handleAdminLogin = () => {
-    if (verifyAdminPassword($('adminPasswordInput').value)) {
+  const handleAdminLogin = async () => {
+    $('adminLoginSubmitBtn').disabled = true;
+    const ok = await verifyAdminPassword($('adminPasswordInput').value);
+    $('adminLoginSubmitBtn').disabled = false;
+    if (ok) {
       adminSessionAuthed = true;
       $('adminLoginError').style.display = 'none';
-      openAdminDashboard();
-      showToast('🔓 歡迎進入老師後台管理系統！');
+      await openAdminDashboard();
+      showToast(isCloudEnabled() ? '☁️ 已連線老師雲端後台管理系統！' : '🔓 歡迎進入老師後台管理系統！');
     } else {
       $('adminLoginError').style.display = 'block';
       $('adminPasswordInput').select();
@@ -1265,9 +1309,19 @@ function bindEvents() {
   $('closeAdminLoginBtn').addEventListener('click', () => $('adminLoginModal').classList.remove('open'));
   $('cancelAdminLoginBtn').addEventListener('click', () => $('adminLoginModal').classList.remove('open'));
 
-  $('closeAdminDashBtn').addEventListener('click', () => $('adminDashboardModal').classList.remove('open'));
+  $('adminRefreshBtn').addEventListener('click', async () => {
+    await renderAdminDashboard();
+    showToast('🔄 已同步最新各組繳交資料！');
+  });
+
+  $('closeAdminDashBtn').addEventListener('click', () => {
+    stopAdminPolling();
+    $('adminDashboardModal').classList.remove('open');
+  });
   $('adminLogoutBtn').addEventListener('click', () => {
+    stopAdminPolling();
     adminSessionAuthed = false;
+    clearActiveAdminSession();
     $('adminDashboardModal').classList.remove('open');
     showToast('已登出老師後台');
   });
@@ -1276,31 +1330,30 @@ function bindEvents() {
   $('adminTabRulesBtn').addEventListener('click', () => setAdminTab('rules'));
   $('adminTabSecBtn').addEventListener('click', () => setAdminTab('sec'));
 
-  $('adminFilterProgram').addEventListener('change', renderAdminDashboard);
-  $('adminSortBy').addEventListener('change', renderAdminDashboard);
-  $('adminSeedDemoBtn').addEventListener('click', () => {
-    seedDemoSubmissions();
-    renderAdminDashboard();
+  $('adminFilterProgram').addEventListener('change', () => renderAdminDashboard());
+  $('adminSortBy').addEventListener('change', () => renderAdminDashboard());
+  $('adminSeedDemoBtn').addEventListener('click', async () => {
+    await seedDemoSubmissions();
+    await renderAdminDashboard();
     showToast('✨ 已載入 3 組跨域示範資料！');
   });
   $('adminExportCsvBtn').addEventListener('click', () => {
-    const subs = loadSubmissions();
-    if (subs.length === 0) {
+    if (latestAdminSubmissions.length === 0) {
       showToast('目前尚無繳交資料可匯出');
       return;
     }
-    exportSubmissionsCsv(subs);
+    exportSubmissionsCsv(latestAdminSubmissions);
     showToast('⬇️ 已匯出 Excel 相容 CSV 全班成績與備料總表！');
   });
-  $('adminClearAllBtn').addEventListener('click', () => {
-    if (!window.confirm('確定要清空老師後台的所有本機繳交紀錄嗎？此動作無法復原。')) return;
-    clearAllSubmissions();
-    renderAdminDashboard();
-    showToast('已清空本機繳交紀錄');
+  $('adminClearAllBtn').addEventListener('click', async () => {
+    if (!window.confirm('確定要清空老師後台的所有繳交紀錄（包含雲端資料）嗎？此動作無法復原。')) return;
+    await clearAllSubmissions();
+    await renderAdminDashboard();
+    showToast('已清空所有繳交紀錄');
   });
 
-  $('saveCourseCfgBtn').addEventListener('click', () => {
-    saveCourseConfig({
+  $('saveCourseCfgBtn').addEventListener('click', async () => {
+    await saveCourseConfig({
       boardWidth: $('cfgBoardWidth').value,
       boardDepth: $('cfgBoardDepth').value,
       maxHeight: $('cfgMaxHeight').value,
@@ -1310,8 +1363,8 @@ function bindEvents() {
       webhookUrl: $('cfgWebhookUrl').value
     });
     recomputeAndRender();
-    renderAdminDashboard();
-    showToast('💾 課程規範已儲存並立即套用！');
+    await renderAdminDashboard();
+    showToast('💾 課程規範已同步儲存並立即套用！');
   });
 
   $('copyStudentShareUrlBtn').addEventListener('click', async () => {
@@ -1320,38 +1373,38 @@ function bindEvents() {
     const shareUrl = webhook ? `${base}?webhook=${encodeURIComponent(webhook)}` : base;
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast('🔗 已複製學生專屬連結！分享給全班即可自動同步至您的試算表');
+      showToast('🔗 已複製學生專屬連結！');
     } catch {
       window.prompt('請複製以下學生專屬連結：', shareUrl);
     }
   });
 
-  $('resetCourseCfgBtn').addEventListener('click', () => {
-    resetCourseConfig();
+  $('resetCourseCfgBtn').addEventListener('click', async () => {
+    await resetCourseConfig();
     recomputeAndRender();
-    renderAdminDashboard();
+    await renderAdminDashboard();
     showToast('↺ 已恢復預設規範（19.5×19.5×30 cm・左右 3cm 夾具・10% 損耗）');
   });
 
-  $('changeAdminPassBtn').addEventListener('click', () => {
+  $('changeAdminPassBtn').addEventListener('click', async () => {
     const p1 = $('newAdminPassInput').value.trim();
     const p2 = $('confirmAdminPassInput').value.trim();
     if (p1 !== p2) {
       showToast('❌ 兩次輸入的新密碼不一致！');
       return;
     }
-    const res = updateAdminPassword(p1);
+    const res = await updateAdminPassword(p1);
     if (!res.ok) {
       showToast(`❌ ${res.message}`);
       return;
     }
     $('newAdminPassInput').value = '';
     $('confirmAdminPassInput').value = '';
-    showToast('🔑 老師後台密碼已更新成功！');
+    showToast('🔑 老師後台密碼已雲端更新成功！');
   });
 
-  $('resetAdminPassBtn').addEventListener('click', () => {
-    resetAdminPassword();
+  $('resetAdminPassBtn').addEventListener('click', async () => {
+    await resetAdminPassword();
     showToast('↺ 已將老師後台密碼重設回 teacher888');
   });
 
@@ -1376,7 +1429,7 @@ function bindEvents() {
   });
 }
 
-function bootstrap() {
+async function bootstrap() {
   refreshAiBadge();
   syncStudentInfoUI();
   bindEvents();
@@ -1386,6 +1439,12 @@ function bootstrap() {
   const tempCanvas = document.createElement('canvas');
   const dataUrl = renderSampleSketchToCanvas(firstPreset.id, tempCanvas);
   processImageDataUrl(dataUrl, firstPreset);
+
+  // 背景偵測並同步 Netlify 雲端設定（若老師在雲端調整過規範，自動更新畫面）
+  const hasCloud = await initCloudConnection();
+  if (hasCloud) {
+    recomputeAndRender();
+  }
 }
 
 bootstrap();

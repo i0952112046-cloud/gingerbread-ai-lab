@@ -1,3 +1,23 @@
 [build]
   publish = "."
   command = ""
+  functions = "netlify/functions"
+
+# 防止函式原始碼與設定檔被當作靜態檔案直接存取
+[[redirects]]
+  from = "/netlify/*"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/package.json"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/package-lock.json"
+  to = "/404"
+  status = 404
+  force = true

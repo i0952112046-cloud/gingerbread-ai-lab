@@ -679,9 +679,13 @@
       <div class="modal-header">
         <div>
           <h3 id="adminDashTitle" style="font-size: 1.12rem; font-weight: 900;">🎓 三分力學七分甜｜老師後台管理系統</h3>
-          <p style="font-size: 0.78rem; color: var(--cocoa-muted);">餐飲學程 × 營建學程 跨域課堂總控台</p>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:3px;">
+            <span id="adminCloudBadge" class="pill-tag">檢查雲端連線中...</span>
+            <span style="font-size: 0.74rem; color: var(--cocoa-muted);">每 10 秒自動接收全班手機最新提交</span>
+          </div>
         </div>
         <div style="display:flex; gap:6px; align-items:center;">
+          <button id="adminRefreshBtn" class="btn btn-blueprint btn-sm" type="button">🔄 立即重新整理</button>
           <button id="adminLogoutBtn" class="btn btn-secondary btn-sm" type="button">登出</button>
           <button id="closeAdminDashBtn" class="modal-close" type="button" aria-label="關閉">×</button>
         </div>
