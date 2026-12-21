@@ -949,57 +949,71 @@
   }
 
   async function analyzeWithGemini(dataUrl, apiKey) {
-    const { base64, mimeType, thumbnail } = await resizeImageForUpload(dataUrl, 768);
+    const { base64, mimeType, thumbnail } = await resizeImageForUpload(dataUrl, 512);
 
     const prompt = `你是一位專業且公正的「三分力學七分甜薑餅屋美感競賽」評審老師。
 請仔細觀察照片中的「薑餅屋作品本體」，嚴格忽略背景的桌子、松枝、松果、背景燈串、牆面或非作品本身的擺設道具。
 請拉開作品之間的鑑別度，嚴格依據以下標準給予 4 項整數分數（每項 0~25 分）：
-1. difficulty（外觀難易度與結構精細度）：10~15 分為簡易基礎小屋（如雙片 A 字屋／合掌屋）；16~19 分為一般單層屋；20~22 分為多面細節結構；23~25 分為高難度立體建築（多層高塔／燈塔／城堡、透光設計、附屬碼頭帆船等）。
+1. difficulty（外觀難易度與結構精細度）：10~15 分為簡易基礎小屋（如雙片 A 字屋／合掌屋或未完成單牆）；16~19 分為一般單層屋；20~22 分為多面細節結構；23~25 分為高難度立體建築（多層高塔／燈塔／教堂／金字塔／城堡、透光設計、附屬景觀等）。
 2. color（色彩美感與搭配）：僅評估屋身與糖霜糖果本身配色層次。
 3. overall（整體造型與構圖平衡）：評估比例協調性、工整度與驚豔感。
 4. creativity（創意表現與主題契合）：評估造型巧思與故事性。
-請用親切具體像真人評審的繁體中文撰寫約 80~120 字的 comment 總評，嚴格只回傳 JSON：
+請用親切具體像真人評審的繁體中文撰寫約 70~110 字的 comment 總評，嚴格只回傳 JSON：
 {"difficulty": 18, "color": 19, "overall": 18, "creativity": 17, "comment": "..."}`;
 
-    const modelsToTry = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite"];
+    const modelsToTry = ["gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"];
     let json = null;
+    let usedModel = "";
     let lastError = "";
 
     for (const model of modelsToTry) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  { inline_data: { mime_type: mimeType, data: base64 } },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.35,
-            },
-          }),
-        }
-      );
-
-      if (res.ok) {
-        json = await res.json();
-        break;
-      }
-      lastError = `HTTP ${res.status}`;
+      aiAnalyzeBtn.textContent = `⏳ 雲端 AI 評審中（${model}）...`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 18000);
       try {
-        const errJson = await res.json();
-        if (errJson?.error?.message) lastError = `${res.status}: ${errJson.error.message}`;
-      } catch {}
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: prompt },
+                    { inline_data: { mime_type: mimeType, data: base64 } },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: 0.35,
+                maxOutputTokens: 400,
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+            }),
+          }
+        );
+
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          json = await res.json();
+          usedModel = model;
+          break;
+        }
+        lastError = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error?.message) lastError = `${res.status}: ${errJson.error.message}`;
+        } catch {}
+      } catch (err) {
+        clearTimeout(timeoutId);
+        lastError = err.name === "AbortError" ? "連線逾時 (18秒)" : err.message;
+      }
     }
 
     if (!json) throw new Error(lastError || "無法連線至 Gemini API");
@@ -1021,7 +1035,7 @@
       scores,
       total,
       comment: parsed.comment || "AI 已完成美感外觀評估。",
-      mode: "Gemini Vision AI (自訂 Key)",
+      mode: `Gemini Vision AI (${usedModel})`,
       thumbnail,
     };
   }
