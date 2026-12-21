@@ -1604,6 +1604,189 @@
   const revealNextBtn = document.getElementById("reveal-next-btn");
   const revealBatchBtn = document.getElementById("reveal-batch-btn");
   const revealShowScoreCheckbox = document.getElementById("reveal-show-score");
+  const revealSoundCheckbox = document.getElementById("reveal-sound-toggle");
+
+  // 頒獎典禮音效引擎（Web Audio API：小鼓滾奏 + 金馬獎風格銅管號角 + 掌聲與鐘琴）
+  const CeremonyAudio = (() => {
+    let ctx = null;
+    function getCtx() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!ctx) ctx = new AudioCtx();
+      if (ctx.state === "suspended") ctx.resume();
+      return ctx;
+    }
+
+    function createNoiseBuffer(audioCtx, duration) {
+      const len = Math.floor(audioCtx.sampleRate * duration);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+
+    function playBrassNote(audioCtx, freq, startTime, duration, volume = 0.14) {
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+
+      osc1.type = "sawtooth";
+      osc2.type = "triangle";
+      osc1.frequency.setValueAtTime(freq, startTime);
+      osc2.frequency.setValueAtTime(freq * 1.003, startTime);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(1400, startTime);
+      filter.frequency.exponentialRampToValueAtTime(2800, startTime + 0.08);
+      filter.frequency.exponentialRampToValueAtTime(1200, startTime + duration);
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(volume, startTime + 0.05);
+      gain.gain.setValueAtTime(volume * 0.85, startTime + Math.max(0.06, duration - 0.12));
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc1.start(startTime);
+      osc2.start(startTime);
+      osc1.stop(startTime + duration + 0.02);
+      osc2.stop(startTime + duration + 0.02);
+    }
+
+    function playChime(audioCtx, freq, startTime, duration = 0.9, volume = 0.09) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(volume, startTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration + 0.02);
+    }
+
+    function playApplause(audioCtx, startTime, duration = 2.4, volume = 0.14) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = createNoiseBuffer(audioCtx, duration);
+      const band = audioCtx.createBiquadFilter();
+      band.type = "bandpass";
+      band.frequency.setValueAtTime(1100, startTime);
+      band.Q.setValueAtTime(0.7, startTime);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(volume, startTime + 0.25);
+      gain.gain.setValueAtTime(volume * 0.85, startTime + duration * 0.6);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      src.connect(band);
+      band.connect(gain);
+      gain.connect(audioCtx.destination);
+      src.start(startTime);
+      src.stop(startTime + duration + 0.05);
+    }
+
+    // 1. 緊張小鼓滾奏（Drumroll）
+    function playDrumroll(durationSec = 1.2) {
+      if (!revealSoundCheckbox || !revealSoundCheckbox.checked) return;
+      const audioCtx = getCtx();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const noiseBuf = createNoiseBuffer(audioCtx, 0.06);
+      const hits = Math.floor(durationSec * 18);
+
+      for (let i = 0; i < hits; i++) {
+        const progress = i / hits;
+        const t = now + progress * durationSec;
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuf;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "highpass";
+        filter.frequency.setValueAtTime(900 + progress * 700, t);
+
+        const gain = audioCtx.createGain();
+        const vol = 0.04 + progress * 0.14;
+        gain.gain.setValueAtTime(vol, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+        src.start(t);
+        src.stop(t + 0.06);
+      }
+
+      // 低音定音鼓鋪底
+      const timp = audioCtx.createOscillator();
+      const tGain = audioCtx.createGain();
+      timp.type = "sine";
+      timp.frequency.setValueAtTime(92, now);
+      timp.frequency.linearRampToValueAtTime(110, now + durationSec);
+      tGain.gain.setValueAtTime(0.04, now);
+      tGain.gain.linearRampToValueAtTime(0.16, now + durationSec);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec + 0.15);
+      timp.connect(tGain);
+      tGain.connect(audioCtx.destination);
+      timp.start(now);
+      timp.stop(now + durationSec + 0.18);
+    }
+
+    // 2. 頒獎典禮交響號角（依名次分級：grand=冠軍、podium=二三名、standard=優勝佳作）
+    function playFanfare(level = "standard") {
+      if (!revealSoundCheckbox || !revealSoundCheckbox.checked) return;
+      const audioCtx = getCtx();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+
+      if (level === "grand") {
+        // 金馬獎冠軍盛大銅管號角 + 鐘琴 + 滿場掌聲
+        const melody = [
+          [392.0, 0.0, 0.18, 0.16],  // G4
+          [523.25, 0.18, 0.18, 0.18], // C5
+          [659.25, 0.36, 0.18, 0.18], // E5
+          [783.99, 0.54, 0.34, 0.20], // G5
+          [659.25, 0.90, 0.18, 0.17], // E5
+          [783.99, 1.08, 0.22, 0.19], // G5
+          [1046.5, 1.32, 1.35, 0.22], // C6
+        ];
+        melody.forEach(([f, dt, dur, vol]) => playBrassNote(audioCtx, f, now + dt, dur, vol));
+        // 終止和弦（C Major 輝煌和聲）
+        [261.63, 523.25, 659.25, 783.99].forEach((f) => playBrassNote(audioCtx, f, now + 1.32, 1.35, 0.10));
+        // 金色鐘琴琶音
+        [1046.5, 1318.5, 1567.98, 2093.0].forEach((f, idx) => playChime(audioCtx, f, now + 1.35 + idx * 0.08, 1.2, 0.08));
+        playApplause(audioCtx, now + 0.6, 3.6, 0.16);
+      } else if (level === "podium") {
+        // 亞軍／季軍華麗號角
+        const melody = [
+          [392.0, 0.0, 0.16, 0.15],
+          [523.25, 0.16, 0.16, 0.17],
+          [659.25, 0.32, 0.18, 0.17],
+          [783.99, 0.52, 0.95, 0.19],
+        ];
+        melody.forEach(([f, dt, dur, vol]) => playBrassNote(audioCtx, f, now + dt, dur, vol));
+        [523.25, 659.25].forEach((f) => playBrassNote(audioCtx, f, now + 0.52, 0.95, 0.09));
+        [1046.5, 1318.5, 1567.98].forEach((f, idx) => playChime(audioCtx, f, now + 0.55 + idx * 0.08, 0.9, 0.07));
+        playApplause(audioCtx, now + 0.35, 2.5, 0.13);
+      } else {
+        // 佳作／優勝典禮和弦＋掌聲
+        playBrassNote(audioCtx, 523.25, now, 0.65, 0.13);
+        playBrassNote(audioCtx, 659.25, now + 0.08, 0.65, 0.12);
+        playBrassNote(audioCtx, 783.99, now + 0.16, 0.75, 0.14);
+        playChime(audioCtx, 1046.5, now + 0.22, 0.85, 0.08);
+        playApplause(audioCtx, now + 0.2, 1.8, 0.10);
+      }
+    }
+
+    return { playDrumroll, playFanfare };
+  })();
+
+  let isRevealingAnim = false;
 
   document.getElementById("reveal-login-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1748,25 +1931,70 @@
   }
 
   function revealNextOne() {
-    if (revealedCount >= revealOrder.length) return;
+    if (isRevealingAnim || revealedCount >= revealOrder.length) return;
     const item = revealOrder[revealedCount];
-    revealedCount += 1;
-    renderRevealState([item]);
-    if (item.rank === 1) launchConfetti(90);
-    else if (item.rank <= 3) launchConfetti(50);
-    else launchConfetti(20);
+    isRevealingAnim = true;
+    revealNextBtn.disabled = true;
+    revealBatchBtn.disabled = true;
+
+    const isTop3 = item.rank <= 3;
+    const rollMs = isTop3 ? 1600 : 950;
+
+    // 揭曉前懸念畫面＋小鼓滾奏
+    document.getElementById("reveal-tier-badge").textContent = item.award.tierTitle;
+    document.getElementById("reveal-card-content").innerHTML = `
+      <p class="reveal-prompt-emoji">🥁</p>
+      <div class="reveal-winner-rank">${item.award.label} 得獎的是⋯⋯</div>
+      <p class="reveal-prompt-sub">請全場屏息以待！</p>
+    `;
+    CeremonyAudio.playDrumroll(rollMs / 1000);
+
+    setTimeout(() => {
+      revealedCount += 1;
+      isRevealingAnim = false;
+      renderRevealState([item]);
+      if (item.rank === 1) {
+        CeremonyAudio.playFanfare("grand");
+        launchConfetti(100);
+      } else if (item.rank <= 3) {
+        CeremonyAudio.playFanfare("podium");
+        launchConfetti(55);
+      } else {
+        CeremonyAudio.playFanfare("standard");
+        launchConfetti(22);
+      }
+    }, rollMs);
   }
 
   function revealCurrentTierBatch() {
-    if (revealedCount >= revealOrder.length) return;
+    if (isRevealingAnim || revealedCount >= revealOrder.length) return;
     const targetTier = revealOrder[revealedCount].award.tier;
+    const tierTitle = revealOrder[revealedCount].award.tierTitle;
     const batch = [];
-    while (revealedCount < revealOrder.length && revealOrder[revealedCount].award.tier === targetTier) {
-      batch.push(revealOrder[revealedCount]);
-      revealedCount += 1;
+    let idx = revealedCount;
+    while (idx < revealOrder.length && revealOrder[idx].award.tier === targetTier) {
+      batch.push(revealOrder[idx]);
+      idx += 1;
     }
-    renderRevealState(batch);
-    launchConfetti(40);
+
+    isRevealingAnim = true;
+    revealNextBtn.disabled = true;
+    revealBatchBtn.disabled = true;
+
+    document.getElementById("reveal-tier-badge").textContent = tierTitle;
+    document.getElementById("reveal-card-content").innerHTML = `
+      <p class="reveal-prompt-emoji">🥁</p>
+      <div class="reveal-winner-rank">${tierTitle} 得獎名單即將揭曉⋯⋯</div>
+    `;
+    CeremonyAudio.playDrumroll(1.1);
+
+    setTimeout(() => {
+      revealedCount = idx;
+      isRevealingAnim = false;
+      renderRevealState(batch);
+      CeremonyAudio.playFanfare("podium");
+      launchConfetti(45);
+    }, 1100);
   }
 
   document.getElementById("open-reveal-btn").addEventListener("click", openRevealCeremony);
