@@ -1613,6 +1613,10 @@
   const revealLoginCard = document.getElementById("reveal-login-card");
   const revealWorkspace = document.getElementById("reveal-workspace");
   const revealOverlay = document.getElementById("reveal-overlay");
+  const revealNextBtn = document.getElementById("reveal-next-btn");
+  const revealBatchBtn = document.getElementById("reveal-batch-btn");
+  const revealShowScoreCheckbox = document.getElementById("reveal-show-score");
+  const revealSoundCheckbox = document.getElementById("reveal-sound-toggle");
   // 典禮交響樂音效引擎（柔和弦樂鋪底 + 3 秒懸念前奏 + 溫潤華麗頒獎樂，無刺耳雜訊）
   const CeremonyAudio = (() => {
     let ctx = null;
