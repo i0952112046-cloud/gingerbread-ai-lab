@@ -961,10 +961,19 @@
 請用親切具體像真人評審的繁體中文撰寫約 70~110 字的 comment 總評，嚴格只回傳 JSON：
 {"difficulty": 18, "color": 19, "overall": 18, "creativity": 17, "comment": "..."}`;
 
-    const modelsToTry = ["gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"];
+    // 優先使用高配額輕量視覺模型，若單一模型達每日免費上限（429）自動接力切換其他模型池
+    const modelsToTry = [
+      "gemini-3.1-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3-flash-preview",
+      "gemini-3.7-flash",
+      "gemini-3.8-flash",
+      "gemini-flash-latest",
+    ];
     let json = null;
     let usedModel = "";
     let lastError = "";
+    let sawQuotaExceeded = false;
 
     for (const model of modelsToTry) {
       aiAnalyzeBtn.textContent = `⏳ 雲端 AI 評審中（${model}）...`;
@@ -993,7 +1002,6 @@
                 responseMimeType: "application/json",
                 temperature: 0.35,
                 maxOutputTokens: 400,
-                thinkingConfig: { thinkingBudget: 0 },
               },
             }),
           }
@@ -1005,6 +1013,7 @@
           usedModel = model;
           break;
         }
+        if (res.status === 429) sawQuotaExceeded = true;
         lastError = `HTTP ${res.status}`;
         try {
           const errJson = await res.json();
@@ -1016,7 +1025,12 @@
       }
     }
 
-    if (!json) throw new Error(lastError || "無法連線至 Gemini API");
+    if (!json) {
+      if (sawQuotaExceeded) {
+        throw new Error("此組 Gemini 金鑰今日免費額度已用完（429），請更換另一組免費 API Key 或改用其他 Google 帳號建立新金鑰。");
+      }
+      throw new Error(lastError || "無法連線至 Gemini API");
+    }
     const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("無法解析 AI 回傳格式");
