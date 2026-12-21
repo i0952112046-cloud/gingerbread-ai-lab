@@ -1104,8 +1104,8 @@
 
     try {
       const rawKey = document.getElementById("gemini-api-key").value.trim();
-      // 防止瀏覽器自動填入密碼（例如 teacher888）誤當成 Gemini API Key
-      const apiKey = rawKey.startsWith("AIza") ? rawKey : "";
+      // 防止瀏覽器自動填入密碼（例如 teacher888）誤當成 Gemini API Key（支援 AIza 與新版 AQ. 金鑰）
+      const apiKey = (rawKey.startsWith("AIza") || rawKey.startsWith("AQ.")) ? rawKey : "";
       if (rawKey && !apiKey) {
         document.getElementById("gemini-api-key").value = "";
       }
