@@ -61,6 +61,36 @@
     },
   ];
 
+  // 學生互評精簡 2 項（合計 100 分，手機快速評分、維持專注度）
+  const STUDENT_CRITERIA = [
+    {
+      id: "appearance",
+      name: "外觀美感與精緻度",
+      desc: "整體吸睛程度、配色協調與裝飾細節",
+      max: 50,
+      defaultVal: 40,
+      presets: [
+        { label: "普通 30", val: 30 },
+        { label: "不錯 38", val: 38 },
+        { label: "很棒 44", val: 44 },
+        { label: "超讚 50", val: 50 },
+      ],
+    },
+    {
+      id: "creativity",
+      name: "創意特色與喜愛度",
+      desc: "造型巧思、主題趣味性與你想投給這組的程度",
+      max: 50,
+      defaultVal: 40,
+      presets: [
+        { label: "普通 30", val: 30 },
+        { label: "不錯 38", val: 38 },
+        { label: "很棒 44", val: 44 },
+        { label: "超讚 50", val: 50 },
+      ],
+    },
+  ];
+
   // ==================== State ====================
   function createDefaultState() {
     const teams = DEFAULT_TEAMS.map((name, idx) => ({
@@ -599,40 +629,92 @@
       .replace(/"/g, "&quot;");
   }
 
+  function getCriteriaList(prefix) {
+    return prefix === "student" ? STUDENT_CRITERIA : CRITERIA;
+  }
+
   function renderCriteriaSliders(containerId, prefix, onChange) {
+    const list = getCriteriaList(prefix);
     const container = document.getElementById(containerId);
-    container.innerHTML = CRITERIA.map(
-      (c) => `
+    container.innerHTML = list
+      .map(
+        (c) => `
       <div class="criterion-item">
         <div class="criterion-top">
-          <span class="criterion-name">${c.name}</span>
-          <span class="criterion-score"><span id="${prefix}-val-${c.id}">${c.defaultVal}</span> / ${c.max}</span>
+          <span class="criterion-name">${escapeHtml(c.name)}</span>
+          <span class="criterion-score"><span id="${prefix}-val-${c.id}">${safeNum(c.defaultVal)}</span> / ${safeNum(c.max)}</span>
         </div>
-        <p class="criterion-desc">${c.desc}</p>
+        <p class="criterion-desc">${escapeHtml(c.desc)}</p>
         <input
           type="range"
           min="0"
-          max="${c.max}"
-          value="${c.defaultVal}"
+          max="${safeNum(c.max)}"
+          value="${safeNum(c.defaultVal)}"
           id="${prefix}-input-${c.id}"
           data-criterion="${c.id}"
           class="range-slider"
         />
+        ${
+          Array.isArray(c.presets)
+            ? `<div class="preset-row">${c.presets
+                .map(
+                  (p) =>
+                    `<button type="button" class="preset-btn" data-criterion="${c.id}" data-val="${safeNum(p.val)}">${escapeHtml(p.label)}</button>`
+                )
+                .join("")}</div>`
+            : ""
+        }
       </div>
     `
-    ).join("");
+      )
+      .join("");
+
+    const syncPresetHighlight = (cid, valNum) => {
+      container.querySelectorAll(`.preset-btn[data-criterion="${cid}"]`).forEach((btn) => {
+        btn.classList.toggle("active", Number(btn.dataset.val) === valNum);
+      });
+    };
 
     container.querySelectorAll(".range-slider").forEach((slider) => {
       slider.addEventListener("input", () => {
         const cid = slider.dataset.criterion;
         document.getElementById(`${prefix}-val-${cid}`).textContent = slider.value;
+        syncPresetHighlight(cid, Number(slider.value));
         onChange();
+      });
+    });
+
+    container.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cid = btn.dataset.criterion;
+        const val = btn.dataset.val;
+        const slider = document.getElementById(`${prefix}-input-${cid}`);
+        if (slider) {
+          slider.value = val;
+          document.getElementById(`${prefix}-val-${cid}`).textContent = val;
+          syncPresetHighlight(cid, Number(val));
+          onChange();
+        }
       });
     });
     onChange();
   }
 
   function readCriteriaValues(prefix) {
+    if (prefix === "student") {
+      const appearance = Math.max(0, Math.min(50, Number(document.getElementById("student-input-appearance")?.value) || 0));
+      const creativityVal = Math.max(0, Math.min(50, Number(document.getElementById("student-input-creativity")?.value) || 0));
+      // 精準對應至伺服器驗證之 4 項 0–25 結構，總分完全等於 appearance + creativityVal
+      return {
+        scores: {
+          difficulty: Math.floor(appearance / 2),
+          color: Math.ceil(appearance / 2),
+          overall: Math.floor(creativityVal / 2),
+          creativity: Math.ceil(creativityVal / 2),
+        },
+        total: appearance + creativityVal,
+      };
+    }
     const scores = {};
     let total = 0;
     CRITERIA.forEach((c) => {
@@ -644,6 +726,28 @@
   }
 
   function setCriteriaValues(prefix, scores, onChange) {
+    if (prefix === "student") {
+      const appVal = scores
+        ? Math.max(0, Math.min(50, safeCriterion(scores.difficulty) + safeCriterion(scores.color)))
+        : STUDENT_CRITERIA[0].defaultVal;
+      const creVal = scores
+        ? Math.max(0, Math.min(50, safeCriterion(scores.overall) + safeCriterion(scores.creativity)))
+        : STUDENT_CRITERIA[1].defaultVal;
+      const vals = { appearance: appVal, creativity: creVal };
+      STUDENT_CRITERIA.forEach((c) => {
+        const input = document.getElementById(`student-input-${c.id}`);
+        const label = document.getElementById(`student-val-${c.id}`);
+        if (input && label) {
+          input.value = vals[c.id];
+          label.textContent = vals[c.id];
+        }
+        document.querySelectorAll(`#student-criteria-list .preset-btn[data-criterion="${c.id}"]`).forEach((btn) => {
+          btn.classList.toggle("active", Number(btn.dataset.val) === vals[c.id]);
+        });
+      });
+      onChange();
+      return;
+    }
     CRITERIA.forEach((c) => {
       const val = scores && scores[c.id] !== undefined ? scores[c.id] : c.defaultVal;
       const input = document.getElementById(`${prefix}-input-${c.id}`);
@@ -903,7 +1007,7 @@
             <span class="history-score">${safeScore(rec.total)} 分</span>
           </div>
           <div class="history-meta">
-            難度 ${safeCriterion(rec.scores?.difficulty)} · 色彩 ${safeCriterion(rec.scores?.color)} · 整體 ${safeCriterion(rec.scores?.overall)} · 創意 ${safeCriterion(rec.scores?.creativity)}
+            外觀美感 ${safeCriterion(rec.scores?.difficulty) + safeCriterion(rec.scores?.color)} / 50 · 創意喜愛 ${safeCriterion(rec.scores?.overall) + safeCriterion(rec.scores?.creativity)} / 50
           </div>
           ${rec.comment ? `<div class="history-meta mt-xs">評語：${escapeHtml(rec.comment)}</div>` : ""}
         </div>
