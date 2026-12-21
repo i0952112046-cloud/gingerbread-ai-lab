@@ -209,6 +209,13 @@
               <div id="complianceDimsPart1" class="compliance-specs"></div>
             </div>
 
+            <!-- 12 大建築造型原型快選盤（涵蓋亭台/教堂/城堡/冰屋/金字塔/球屋/燈塔等創意 AI 作品！） -->
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 6px; flex-wrap: wrap;">
+              <span style="font-size: 0.82rem; font-weight: 800;">🏛️ 3D 建築量體原型（AI 自動判別，亦可直接點選對應造型）</span>
+              <span id="roofAiBadgeTop" style="font-size: 0.72rem; font-weight: 800; color: var(--safe);">🤖 AI 自動判別</span>
+            </div>
+            <div id="archPickerGrid" class="arch-picker-grid"></div>
+
             <!-- Orientation Switch (Auto-recommended + Toggle) -->
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
               <span style="font-size: 0.82rem; font-weight: 800;">📐 磚塊堆疊方向（系統依比例自動推薦，可手動切換）</span>
@@ -279,12 +286,18 @@
                     <span id="roofAiBadge" class="val-badge" style="font-size:0.72rem; color:var(--safe);">🤖 AI 自動判別</span>
                   </label>
                   <select id="selectRoofType">
-                    <option value="gable">經典雙坡斜頂 (Gable)</option>
-                    <option value="aframe">A字形落地三角屋 (A-Frame)</option>
-                    <option value="steep">高聳尖塔斜頂 (Steep)</option>
-                    <option value="shed">現代單坡斜頂 (Shed)</option>
-                    <option value="flat">現代平屋頂 (Flat)</option>
-                    <option value="pyramid">四坡金字塔頂 (Pyramid)</option>
+                    <option value="gable">🏠 經典雙坡斜頂屋 (Gable)</option>
+                    <option value="aframe">⛺ A字形落地三角屋 (A-Frame)</option>
+                    <option value="igloo">🧊 極地圓頂冰屋 (Igloo)</option>
+                    <option value="step_pyramid">🔺 埃及階梯金字塔 (Pyramid)</option>
+                    <option value="lighthouse">🗼 海港圓柱燈塔 (Lighthouse)</option>
+                    <option value="pagoda">🏯 東方亭台／紀念堂 (Pagoda)</option>
+                    <option value="castle">🏰 童話多塔城堡 (Castle)</option>
+                    <option value="church">⛪ 哥德鐘樓教堂 (Church)</option>
+                    <option value="geodesic">⚽ 幾何多面體球屋 (Geodesic)</option>
+                    <option value="steep">🏔️ 高聳尖塔斜頂屋 (Steep)</option>
+                    <option value="shed">📐 現代單坡斜頂屋 (Shed)</option>
+                    <option value="flat">🏢 現代平屋頂建築 (Flat)</option>
                   </select>
                 </div>
                 <div class="field-group">

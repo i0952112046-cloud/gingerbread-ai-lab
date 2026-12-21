@@ -1416,6 +1416,75 @@ button {
   display: grid;
 }
 
+/* ---------- 12-Archetype Visual Picker ---------- */
+.arch-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+@media (min-width: 520px) {
+  .arch-picker-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.arch-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-warm);
+  background: var(--bg-cream);
+  text-align: center;
+  transition: all 0.16s;
+}
+
+.arch-card:hover {
+  border-color: var(--ginger-light);
+  background: var(--bg-ginger-soft);
+}
+
+.arch-card.active {
+  border-color: var(--bp-blue);
+  background: var(--bp-light);
+  box-shadow: 0 3px 10px rgba(39, 99, 153, 0.18);
+}
+
+.arch-card .arch-icon {
+  font-size: 1.25rem;
+  line-height: 1.1;
+}
+
+.arch-card .arch-name {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--cocoa-ink);
+  line-height: 1.2;
+}
+
+.arch-card .ai-pick-dot {
+  display: none;
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  font-size: 0.58rem;
+  font-weight: 900;
+  color: #fff;
+  background: var(--safe);
+  padding: 1px 4px;
+  border-radius: 999px;
+}
+
+.arch-card.ai-picked .ai-pick-dot {
+  display: inline-block;
+}
+
 /* ---------- Teacher Admin Dashboard ---------- */
 .admin-btn {
   display: inline-flex;

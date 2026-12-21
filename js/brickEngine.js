@@ -1,6 +1,6 @@
 // ==========================================================================
-// 三分力學七分甜 — 3×1.5×1 cm 精準區間切磚引擎、門窗幾何定義 & 19.5×19.5×30 合規檢核
-// 採用真實砌磚區間裁切（Interval Clipping），徹底解決門窗處整排掏空或錯位問題！
+// 三分力學七分甜 — 12 大建築原型 3×1.5×1 cm 真實逐磚引擎 & 19.5×19.5×30 合規檢核
+// 支援：雙坡、A字屋、極地冰屋、階梯金字塔、圓柱燈塔、東方亭台、多塔城堡、哥德教堂、多面體球屋、尖塔、單坡、平頂
 // ==========================================================================
 
 import { BRICK_SPEC, BRICK_ORIENTATIONS, BOX_CONSTRAINTS } from './constants.js';
@@ -8,16 +8,17 @@ import { BRICK_SPEC, BRICK_ORIENTATIONS, BOX_CONSTRAINTS } from './constants.js'
 export function recommendOrientation(design) {
   const minFootprint = Math.min(design.width, design.depth);
   const aspectRatio = design.wallHeight / Math.max(minFootprint, 1);
+  const tallArchetypes = ['lighthouse', 'castle', 'church', 'pagoda', 'steep'];
 
-  if (design.wallHeight >= 11 || aspectRatio >= 0.9 || design.roofType === 'steep' || design.symmetry === 'asymmetric') {
+  if (design.wallHeight >= 11 || aspectRatio >= 0.9 || tallArchetypes.includes(design.roofType) || design.symmetry === 'asymmetric') {
     return {
       recommended: 'flat',
-      reason: `系統推薦「標準平砌 (厚 1.5 cm)」：目前牆高 ${design.wallHeight} cm、高寬比 ${aspectRatio.toFixed(2)}，平砌牆身較厚、糖霜黏結面積多 50%，更能抵抗 ZH-VB60S 高頻振動疲勞。`
+      reason: `系統推薦「標準平砌 (厚 1.5 cm)」：目前造型與高寬比 (${aspectRatio.toFixed(2)}) 較吃重側向剛性，平砌牆身較厚、糖霜接觸面積多 50%，更能抵抗 ZH-VB60S 高頻振動疲勞。`
     };
   }
   return {
     recommended: 'edge',
-    reason: `系統推薦「薄牆立砌 (厚 1.0 cm)」：目前為低矮精巧結構（牆高 ${design.wallHeight} cm），在 ${BOX_CONSTRAINTS.boardWidth} cm 限界扣左右 ${BOX_CONSTRAINTS.clampMarginX} cm 夾具的 ${BOX_CONSTRAINTS.maxBuildWidth} cm 淨寬內可省約 30% 磚數並保留較大室內空間！`
+    reason: `系統推薦「薄牆立砌 (厚 1.0 cm)」：目前為精巧低矮結構（牆高 ${design.wallHeight} cm），在 ${BOX_CONSTRAINTS.boardWidth} cm 限界扣左右 ${BOX_CONSTRAINTS.clampMarginX} cm 夾具的 ${BOX_CONSTRAINTS.maxBuildWidth} cm 淨寬內可省約 30% 磚數並壓低重量！`
   };
 }
 
@@ -26,6 +27,13 @@ export function getRoofHeight(design) {
   switch (design.roofType) {
     case 'flat': return 1.0;
     case 'aframe': return Math.max(9, Math.min(24, Number(design.wallHeight) || 12));
+    case 'igloo': return Math.max(6.5, Math.min(11, span * 0.56));
+    case 'step_pyramid': return Math.max(8, Math.min(16, Number(design.wallHeight) || 11));
+    case 'lighthouse': return Math.max(4.5, span * 0.42); // 燈室 + 圓錐頂
+    case 'pagoda': return Math.max(5.5, span * 0.52);     // 雙層飛簷屋頂 + 寶頂
+    case 'castle': return Math.max(4.5, span * 0.42);     // 主殿屋頂 + 角樓尖帽
+    case 'church': return Math.max(5.5, span * 0.52);     // 主殿斜頂 + 鐘樓尖塔
+    case 'geodesic': return Math.max(8.5, Math.min(13, span * 0.92));
     case 'shed': return Math.round(span * 0.36 * 10) / 10;
     case 'steep': return Math.round(span * 0.72 * 10) / 10;
     case 'pyramid': return Math.round(span * 0.50 * 10) / 10;
@@ -35,10 +43,6 @@ export function getRoofHeight(design) {
   }
 }
 
-/**
- * 從實牆區間 [min, max] 精準扣除門／窗開孔區間陣列 [[h0, h1], ...]
- * 保留所有實牆小段（確保永遠不會誤刪整塊磚造成水平裂縫！）
- */
 function subtractHoles(segMin, segMax, holes) {
   let segments = [[segMin, segMax]];
   for (const [h0, h1] of holes) {
@@ -56,9 +60,6 @@ function subtractHoles(segMin, segMax, holes) {
   return segments;
 }
 
-/**
- * 在一個實牆連續區間 [s0, s1] 上，依據磚長 L_b 與錯縫偏移量 staggerOffset 精準切磚！
- */
 function tileBricksAlongInterval(s0, s1, brickLen, staggerOffset) {
   const result = [];
   const firstJoint = Math.ceil((s0 - staggerOffset) / brickLen) * brickLen + staggerOffset;
@@ -66,7 +67,6 @@ function tileBricksAlongInterval(s0, s1, brickLen, staggerOffset) {
   let nextEdge = firstJoint;
   while (cur < s1 - 0.12) {
     let end = Math.min(s1, nextEdge);
-    // 避免出現太細碎的 < 0.45cm 碎塊，併入前一塊或直接延伸至開孔邊
     if (end - cur < 0.45 && end < s1) {
       nextEdge += brickLen;
       end = Math.min(s1, nextEdge);
@@ -84,37 +84,25 @@ function tileBricksAlongInterval(s0, s1, brickLen, staggerOffset) {
   return result;
 }
 
-/**
- * 計算精確的門與窗戶 3D 幾何定義（同時供切磚引擎與 3D 門窗框裝飾使用，100% 一致！）
- */
 function buildOpeningsSpec(design, W, D, actualWallH, totalHeight, T_b, H_b, isAFrame) {
   const openFrac = Math.min(0.55, Math.max(0.10, (design.openingRatio || 25) / 100));
   const isAsym = design.symmetry === 'asymmetric';
   const openings = [];
 
   if (isAFrame) {
-    // A字形落地三角屋：底部正中拱門 + 中上層小閣樓方窗（精準對照經典 A-Frame！）
     const doorW = Math.min(3.2, Math.max(2.2, W * 0.24));
     const doorH = Math.min(totalHeight * 0.32, Math.max(3.0, totalHeight * 0.27));
-    openings.push({
-      type: 'door', side: 'front',
-      x: 0, y0: 0, y1: doorH, w: doorW, arched: true
-    });
+    openings.push({ type: 'door', side: 'front', x: 0, y0: 0, y1: doorH, w: doorW, arched: true });
     if (openFrac >= 0.15 && totalHeight >= 8.5) {
       const attW = Math.min(2.1, Math.max(1.5, W * 0.16));
       const attY0 = totalHeight * 0.45;
       const attY1 = Math.min(totalHeight * 0.69, attY0 + attW);
-      openings.push({
-        type: 'window', side: 'front',
-        x: 0, y0: attY0, y1: attY1, w: attW
-      });
+      openings.push({ type: 'window', side: 'front', x: 0, y0: attY0, y1: attY1, w: attW });
     }
     return openings;
   }
 
-  // --- 一般屋型（經典雙坡 / 尖塔 / 單坡 / 平頂 / 四坡）---
   const usableW = Math.max(4.0, W - T_b * 2);
-  // 確保門不會過寬，保留兩側牆柱與窗戶空間
   const doorW = Math.min(usableW * 0.32, Math.max(2.1, Math.min(3.2, W * (0.17 + openFrac * 0.18))));
   const doorH = Math.min(actualWallH - H_b * 1.15, Math.max(3.2, actualWallH * 0.56));
   const doorX = isAsym ? Math.min(W / 2 - T_b - doorW / 2 - 0.6, W * 0.20) : 0;
@@ -124,33 +112,25 @@ function buildOpeningsSpec(design, W, D, actualWallH, totalHeight, T_b, H_b, isA
     x: doorX, y0: 0, y1: doorH, w: doorW, arched: !isAsym && openFrac < 0.42
   });
 
-  // 正面窗戶配置（依對稱性、開窗率與高度自動配置，完全對齊手繪範例！）
   if (openFrac >= 0.15 && actualWallH >= 6) {
-    const isTallGlass = openFrac >= 0.42; // 大落地窗玻璃屋
-    const isTallTower = actualWallH >= 15 && W <= 10.5; // 夢幻高塔城堡
+    const isTallGlass = openFrac >= 0.42;
+    const isTallTower = actualWallH >= 15 && W <= 10.5;
 
     if (isTallTower) {
-      // 高塔：門口正上方開一扇典雅高窗
       const wW = Math.min(2.4, usableW * 0.38);
       const y0 = Math.max(doorH + 1.8, actualWallH * 0.56);
       const y1 = Math.min(actualWallH - 1.5, y0 + Math.min(3.4, actualWallH * 0.22));
-      if (y1 - y0 >= 1.5) {
-        openings.push({ type: 'window', side: 'front', x: 0, y0, y1, w: wW });
-      }
+      if (y1 - y0 >= 1.5) openings.push({ type: 'window', side: 'front', x: 0, y0, y1, w: wW });
     } else if (isAsym) {
-      // 不對稱別墅：門在右側，左側開一扇寬景大窗
       const leftAvail = (doorX - doorW / 2) - (-W / 2 + T_b) - 1.0;
       if (leftAvail >= 1.8) {
         const wW = Math.min(leftAvail, Math.max(2.2, W * 0.28));
         const wX = (-W / 2 + T_b + (doorX - doorW / 2)) * 0.5;
         const y0 = Math.max(2.0, actualWallH * 0.34);
         const y1 = Math.min(actualWallH - H_b * 1.1, y0 + Math.min(3.4, actualWallH * 0.34));
-        if (y1 - y0 >= 1.4) {
-          openings.push({ type: 'window', side: 'front', x: wX, y0, y1, w: wW });
-        }
+        if (y1 - y0 >= 1.4) openings.push({ type: 'window', side: 'front', x: wX, y0, y1, w: wW });
       }
     } else {
-      // 左右對稱經典雙窗（如經典童話屋、大窗玻璃屋）
       const sideSpace = (W / 2 - T_b) - (doorW / 2) - 0.9;
       if (sideSpace >= 1.5) {
         const wW = Math.min(sideSpace, isTallGlass ? Math.max(2.2, W * 0.24) : Math.max(1.7, W * 0.18));
@@ -168,7 +148,6 @@ function buildOpeningsSpec(design, W, D, actualWallH, totalHeight, T_b, H_b, isA
     }
   }
 
-  // 左右側牆窗戶（與正面窗高對齊）
   if (openFrac >= 0.20 && D >= 9 && actualWallH >= 6.5) {
     const isTallGlass = openFrac >= 0.42;
     const swW = Math.min(D * 0.32, isTallGlass ? 3.8 : 2.4);
@@ -184,9 +163,12 @@ function buildOpeningsSpec(design, W, D, actualWallH, totalHeight, T_b, H_b, isA
 }
 
 /**
- * 核心引擎：精準區間切磚生成真實 3×1.5×1 cm 磚塊陣列、BOM、門窗列表與合規檢核
+ * 核心引擎：依建築型態生成真實 3×1.5×1 cm 磚塊陣列、BOM、門窗列表與合規檢核
  */
 export function generateBrickLayout(design) {
+  // 舊版 pyramid 別名相容
+  const shape = design.roofType === 'pyramid' ? 'step_pyramid' : (design.roofType || 'gable');
+
   const orientAdvice = recommendOrientation(design);
   const resolvedOrientation = design.orientation === 'auto' ? orientAdvice.recommended : design.orientation;
   const orient = BRICK_ORIENTATIONS[resolvedOrientation] || BRICK_ORIENTATIONS.flat;
@@ -197,38 +179,71 @@ export function generateBrickLayout(design) {
   const L_b = orient.brickLen;      // 3.0 cm
   const T_b = orient.wallThick;     // 1.5 cm (flat) or 1.0 cm (edge)
   const H_b = orient.courseHeight;  // 1.0 cm (flat) or 1.5 cm (edge)
-
-  const isAFrame = design.roofType === 'aframe';
-  const courses = isAFrame ? 1 : Math.max(4, Math.round(H / H_b));
-  const actualWallH = isAFrame ? H_b : (courses * H_b);
-  const roofH = isAFrame ? Math.max(8, H - H_b) : getRoofHeight(design);
-  const totalHeight = actualWallH + roofH;
+  const isRunning = design.bondType !== 'stack';
 
   const bricks = [];
-  const counts = {
-    walls: 0,
-    gable: 0,
-    roof: 0,
-    reinforcement: 0
-  };
-  // 累計精確磚長折算（切半塊算 0.5 塊，避免半磚重複當一整塊灌水！）
+  const counts = { walls: 0, gable: 0, roof: 0, reinforcement: 0 };
   const eqLengths = { walls: 0, gable: 0, reinforcement: 0 };
 
   const pushBrick = (brick) => {
     bricks.push(brick);
     const mainLen = Math.max(brick.sx, brick.sz);
-    const frac = Math.min(1.0, Math.max(0.35, mainLen / L_b));
-    if (brick.part === 'wall') {
-      counts.walls++;
-      eqLengths.walls += frac;
-    } else if (brick.part === 'gable') {
-      counts.gable++;
-      eqLengths.gable += frac;
-    } else if (brick.part === 'roof') {
-      counts.roof++;
-    } else {
-      counts.reinforcement++;
-      eqLengths.reinforcement += frac;
+    const frac = Math.min(1.0, Math.max(0.32, mainLen / L_b));
+    if (brick.part === 'wall') { counts.walls++; eqLengths.walls += frac; }
+    else if (brick.part === 'gable') { counts.gable++; eqLengths.gable += frac; }
+    else if (brick.part === 'roof') { counts.roof++; }
+    else { counts.reinforcement++; eqLengths.reinforcement += frac; }
+  };
+
+  // 共用輔助：砌築圓形／多邊形切線環磚（用於冰屋、燈塔、多面體球屋、城堡圓塔！）
+  const addCircularRing = ({ cx = 0, cz = 0, y, radius, h = H_b, thick = T_b, part = 'wall', zone = 'wall_joints', course = 0, skipAngleFn = null }) => {
+    const rEff = Math.max(1.1, radius - thick * 0.5);
+    const circ = 2 * Math.PI * rEff;
+    const n = Math.max(5, Math.round(circ / Math.min(L_b, Math.max(1.6, rEff * 0.92))));
+    const segLen = Math.min(L_b, (circ / n) * 0.96);
+    const stagger = (isRunning && course % 2 === 1) ? (Math.PI / n) : 0;
+
+    for (let k = 0; k < n; k++) {
+      const theta = (k / n) * Math.PI * 2 + stagger; // theta = PI/2 為正前方 (+Z)
+      if (skipAngleFn && skipAngleFn(theta)) continue;
+      const x = cx + Math.cos(theta) * rEff;
+      const z = cz + Math.sin(theta) * rEff;
+      pushBrick({
+        x, y, z,
+        sx: segLen - 0.06, sy: h - 0.06, sz: thick - 0.04,
+        rx: 0, ry: -theta + Math.PI / 2, rz: 0,
+        part, side: Math.sin(theta) > 0.35 ? 'front' : 'other',
+        course, zone
+      });
+    }
+  };
+
+  // 共用輔助：砌築一層矩形四面空心方環磚（用於金字塔階梯、亭台主體、教堂鐘樓、城堡主廳！）
+  const addRectRing = ({ cx = 0, cz = 0, y, rw, rd, h = H_b, thick = T_b, part = 'wall', zone = 'wall_joints', course = 0, frontHoles = [], leftHoles = [], rightHoles = [] }) => {
+    const stagger = isRunning && (course % 2 === 1);
+    const shift = stagger ? L_b * 0.5 : 0;
+    const fbMin = stagger ? (-rw / 2 + thick) : (-rw / 2);
+    const fbMax = stagger ? (rw / 2 - thick) : (rw / 2);
+
+    for (const [s0, s1] of subtractHoles(fbMin, fbMax, frontHoles)) {
+      for (const b of tileBricksAlongInterval(s0, s1, L_b, shift)) {
+        pushBrick({ x: cx + b.center, y, z: cz + rd / 2 - thick / 2, sx: b.len - 0.08, sy: h - 0.06, sz: thick - 0.04, rx: 0, ry: 0, rz: 0, part, side: 'front', course, zone });
+      }
+    }
+    for (const b of tileBricksAlongInterval(fbMin, fbMax, L_b, shift)) {
+      pushBrick({ x: cx + b.center, y, z: cz - rd / 2 + thick / 2, sx: b.len - 0.08, sy: h - 0.06, sz: thick - 0.04, rx: 0, ry: 0, rz: 0, part, side: 'back', course, zone });
+    }
+    const lrMin = stagger ? (-rd / 2) : (-rd / 2 + thick);
+    const lrMax = stagger ? (rd / 2) : (rd / 2 - thick);
+    for (const [s0, s1] of subtractHoles(lrMin, lrMax, leftHoles)) {
+      for (const b of tileBricksAlongInterval(s0, s1, L_b, shift)) {
+        pushBrick({ x: cx - rw / 2 + thick / 2, y, z: cz + b.center, sx: thick - 0.04, sy: h - 0.06, sz: b.len - 0.08, rx: 0, ry: 0, rz: 0, part, side: 'left', course, zone });
+      }
+    }
+    for (const [s0, s1] of subtractHoles(lrMin, lrMax, rightHoles)) {
+      for (const b of tileBricksAlongInterval(s0, s1, L_b, shift)) {
+        pushBrick({ x: cx + rw / 2 - thick / 2, y, z: cz + b.center, sx: thick - 0.04, sy: h - 0.06, sz: b.len - 0.08, rx: 0, ry: 0, rz: 0, part, side: 'right', course, zone });
+      }
     }
   };
 
@@ -236,198 +251,402 @@ export function generateBrickLayout(design) {
   let baseOffsetY = 0;
   if (design.reinforcements?.basePlinth) {
     const plinthH = 1.0;
-    const padW = Math.min(Math.max(W, BOX_CONSTRAINTS.maxBuildWidth), W + 1.2);
-    const padD = Math.min(BOX_CONSTRAINTS.maxBuildDepth, D + 1.8);
-    for (const seg of tileBricksAlongInterval(-padW / 2, padW / 2, L_b, 0)) {
-      pushBrick({ x: seg.center, y: plinthH / 2, z: padD / 2 - 0.75, sx: seg.len - 0.08, sy: plinthH - 0.06, sz: 1.46, rx: 0, ry: 0, rz: 0, part: 'plinth', zone: 'base_corners', course: -1 });
-      pushBrick({ x: seg.center, y: plinthH / 2, z: -padD / 2 + 0.75, sx: seg.len - 0.08, sy: plinthH - 0.06, sz: 1.46, rx: 0, ry: 0, rz: 0, part: 'plinth', zone: 'base_corners', course: -1 });
-    }
-    for (const seg of tileBricksAlongInterval(-padD / 2 + 1.5, padD / 2 - 1.5, L_b, 0)) {
-      pushBrick({ x: -padW / 2 + 0.75, y: plinthH / 2, z: seg.center, sx: 1.46, sy: plinthH - 0.06, sz: seg.len - 0.08, rx: 0, ry: 0, rz: 0, part: 'plinth', zone: 'base_corners', course: -1 });
-      pushBrick({ x: padW / 2 - 0.75, y: plinthH / 2, z: seg.center, sx: 1.46, sy: plinthH - 0.06, sz: seg.len - 0.08, rx: 0, ry: 0, rz: 0, part: 'plinth', zone: 'base_corners', course: -1 });
-    }
+    const padW = Math.min(BOX_CONSTRAINTS.maxBuildWidth, Math.max(W, W + 1.0));
+    const padD = Math.min(BOX_CONSTRAINTS.maxBuildDepth, D + 1.6);
+    addRectRing({ y: plinthH / 2, rw: padW, rd: padD, h: plinthH, thick: 1.5, part: 'plinth', zone: 'base_corners', course: -1 });
     baseOffsetY = plinthH;
   }
 
-  // 建立精準門窗清單（與 3D 門窗框 100% 同步！）
-  const openings = buildOpeningsSpec(design, W, D, actualWallH, totalHeight, T_b, H_b, isAFrame);
+  let openings = [];
+  let courses = Math.max(4, Math.round(H / H_b));
+  let actualWallH = courses * H_b;
+  let roofH = getRoofHeight(design);
+  let gableCoursesCount = 0;
+  const overhangX = 0.55;
+  const overhangZ = 0.65;
+  const shapeMeta = {}; // 供 scene3d 精準對齊專屬屋頂與裝飾！
 
-  const getHolesForCourse = (side, y0, y1) => {
-    const holes = [];
-    for (const op of openings) {
-      if (op.side !== side) continue;
-      // 該層磚若與開孔在垂直方向有超過 30% 重疊，就精準切出該開孔寬度
-      const overlap = Math.min(y1, op.y1) - Math.max(y0, op.y0);
-      if (overlap > H_b * 0.25) {
-        const cPos = side === 'front' ? op.x : op.z;
-        holes.push([cPos - op.w * 0.5, cPos + op.w * 0.5]);
-      }
-    }
-    return holes;
-  };
+  // =========================================================================
+  // A. 7 大世界級創意建築原型專屬逐磚生成器
+  // =========================================================================
+  if (shape === 'igloo') {
+    // 🧊 極地圓頂冰屋：逐層半球環形砌磚 ＋ 前方拱門入口隧道！
+    const R = Math.min(W, D) * 0.48;
+    const domeH = Math.max(6.8, Math.min(11.5, R * 1.18));
+    courses = Math.max(5, Math.round(domeH / H_b));
+    actualWallH = courses * H_b;
+    roofH = 0.8;
+    shapeMeta.radius = R;
+    shapeMeta.domeH = actualWallH;
+    shapeMeta.tunnelLen = Math.min(3.4, Math.max(2.2, (D - R * 2) * 0.6 + 2.2));
+    shapeMeta.tunnelW = Math.min(3.8, R * 0.72);
+    shapeMeta.tunnelH = Math.min(4.2, actualWallH * 0.52);
 
-  // --- 1. 四面承重主牆（精準區間切磚＋真實轉角交丁咬合）---
-  const isRunning = design.bondType !== 'stack';
-
-  for (let c = 0; c < courses; c++) {
-    const y0 = c * H_b;
-    const y1 = y0 + H_b;
-    const yCenter = baseOffsetY + y0 + H_b * 0.5;
-    const stagger = isRunning && (c % 2 === 1);
-    const staggerShift = stagger ? L_b * 0.5 : 0;
-
-    const getWallZone = (isFront, posAlong, halfLen) => {
-      const nearCorner = Math.abs(posAlong) > halfLen - T_b * 1.8;
-      if (c >= courses - 2) return 'roof_junction';
-      if (c <= 2 && nearCorner) return 'base_corners';
-      if (isFront && c <= Math.ceil(courses * 0.58)) return 'ground_openings';
-      if (c >= Math.floor(courses * 0.6)) return 'upper_tower';
-      return 'wall_joints';
-    };
-
-    const fbMin = stagger ? (-W / 2 + T_b) : (-W / 2);
-    const fbMax = stagger ? (W / 2 - T_b) : (W / 2);
-
-    // 前牆（精準扣除門洞與左右窗戶！）
-    const frontHoles = getHolesForCourse('front', y0, y1);
-    for (const [s0, s1] of subtractHoles(fbMin, fbMax, frontHoles)) {
-      for (const b of tileBricksAlongInterval(s0, s1, L_b, staggerShift)) {
-        pushBrick({
-          x: b.center, y: yCenter, z: D / 2 - T_b / 2,
-          sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
-          rx: 0, ry: 0, rz: 0,
-          part: 'wall', side: 'front', course: c,
-          zone: getWallZone(true, b.center, W / 2)
-        });
-      }
-    }
-
-    // 後牆
-    for (const b of tileBricksAlongInterval(fbMin, fbMax, L_b, staggerShift)) {
-      pushBrick({
-        x: b.center, y: yCenter, z: -D / 2 + T_b / 2,
-        sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
-        rx: 0, ry: 0, rz: 0,
-        part: 'wall', side: 'back', course: c,
-        zone: getWallZone(false, b.center, W / 2)
+    for (let c = 0; c < courses; c++) {
+      const yFrac = (c + 0.45) / courses;
+      const r = Math.max(1.5, R * Math.sqrt(Math.max(0.06, 1 - yFrac * yFrac * 0.94)));
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      const inDoorBand = (c * H_b) < shapeMeta.tunnelH;
+      addCircularRing({
+        y: yCenter, radius: r, course: c,
+        part: 'wall',
+        zone: c < 2 ? 'base_corners' : (c > courses - 3 ? 'roof_junction' : 'wall_joints'),
+        skipAngleFn: inDoorBand ? (th) => Math.abs(Math.sin(th) - 1) < 0.08 && Math.abs(Math.cos(th)) * r < shapeMeta.tunnelW * 0.46 : null
       });
     }
 
-    // 左右側牆
-    const lrMin = stagger ? (-D / 2) : (-D / 2 + T_b);
-    const lrMax = stagger ? (D / 2) : (D / 2 - T_b);
-
-    const leftHoles = getHolesForCourse('left', y0, y1);
-    for (const [s0, s1] of subtractHoles(lrMin, lrMax, leftHoles)) {
-      for (const b of tileBricksAlongInterval(s0, s1, L_b, staggerShift)) {
-        pushBrick({
-          x: -W / 2 + T_b / 2, y: yCenter, z: b.center,
-          sx: T_b - 0.04, sy: H_b - 0.06, sz: b.len - 0.08,
-          rx: 0, ry: 0, rz: 0,
-          part: 'wall', side: 'left', course: c,
-          zone: getWallZone(false, b.center, D / 2)
-        });
-      }
-    }
-
-    const rightHoles = getHolesForCourse('right', y0, y1);
-    for (const [s0, s1] of subtractHoles(lrMin, lrMax, rightHoles)) {
-      for (const b of tileBricksAlongInterval(s0, s1, L_b, staggerShift)) {
-        pushBrick({
-          x: W / 2 - T_b / 2, y: yCenter, z: b.center,
-          sx: T_b - 0.04, sy: H_b - 0.06, sz: b.len - 0.08,
-          rx: 0, ry: 0, rz: 0,
-          part: 'wall', side: 'right', course: c,
-          zone: getWallZone(false, b.center, D / 2)
-        });
-      }
-    }
-  }
-
-  // --- 2. 前後山形面積（三角山牆）：貼合屋頂斜度逐層切磚，屋頂大平面不計磚！---
-  const roofYBase = baseOffsetY + actualWallH;
-  const overhangX = 0.55;
-  const overhangZ = 0.65;
-  let gableCoursesCount = 0;
-
-  if (design.roofType === 'gable' || design.roofType === 'steep' || design.roofType === 'shed' || isAFrame) {
-    gableCoursesCount = Math.max(2, Math.floor(roofH / H_b));
-    const isShed = design.roofType === 'shed';
-    for (let gc = 0; gc < gableCoursesCount; gc++) {
-      const yAbs0 = actualWallH + gc * H_b;
-      const yAbs1 = yAbs0 + H_b;
-      const yCenter = roofYBase + gc * H_b + H_b * 0.5;
-      // 依該層上緣高度貼合斜屋頂內側，消除台階外露與縫隙！
-      const frac = Math.max(0.08, 1 - (gc + 0.68) / gableCoursesCount);
-      const spanW = isAFrame
-        ? Math.max(1.8, W * (0.14 + 0.86 * frac))
-        : Math.max(1.4, (W - 0.2) * frac);
-
-      const gMin = isShed ? (-W / 2 + 0.15) : (-spanW / 2);
-      const gMax = isShed ? (gMin + spanW) : (spanW / 2);
-      const staggerShift = (isRunning && (courses + gc) % 2 === 1) ? L_b * 0.5 : 0;
-
-      // A字形屋正面精準扣除門洞與閣樓小窗
-      const frontGableHoles = isAFrame ? getHolesForCourse('front', yAbs0, yAbs1) : [];
-      for (const [s0, s1] of subtractHoles(gMin, gMax, frontGableHoles)) {
-        for (const b of tileBricksAlongInterval(s0, s1, L_b, staggerShift)) {
+    // 前方隧道左右兩側磚牆（+Z 方向延伸）
+    const tunCourses = Math.max(2, Math.floor(shapeMeta.tunnelH / H_b));
+    const tunZ0 = R - 0.6;
+    const tunZ1 = Math.min(BOX_CONSTRAINTS.maxBuildDepth / 2 - 0.5, tunZ0 + shapeMeta.tunnelLen);
+    shapeMeta.tunnelZ0 = tunZ0;
+    shapeMeta.tunnelZ1 = tunZ1;
+    for (let c = 0; c < tunCourses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      for (const dir of [-1, 1]) {
+        for (const b of tileBricksAlongInterval(tunZ0, tunZ1, L_b, 0)) {
           pushBrick({
-            x: b.center, y: yCenter, z: D / 2 - T_b / 2,
-            sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
-            rx: 0, ry: 0, rz: 0,
-            part: 'gable', side: 'front', course: courses + gc,
-            zone: isAFrame && yAbs0 < totalHeight * 0.35 ? 'ground_openings' : 'roof_junction'
+            x: dir * (shapeMeta.tunnelW / 2 - T_b * 0.45), y: yCenter, z: b.center,
+            sx: T_b - 0.04, sy: H_b - 0.06, sz: b.len - 0.08,
+            rx: 0, ry: 0, rz: 0, part: 'wall', side: 'front', course: c, zone: 'ground_openings'
           });
         }
       }
+    }
+  } else if (shape === 'step_pyramid') {
+    // 🔺 埃及階梯金字塔：4 層逐層內縮階梯方環 ＋ 前方神殿門廊！
+    const totalPyrH = Math.max(8, Math.min(18, H));
+    const tiers = 4;
+    const coursesPerTier = Math.max(2, Math.round((totalPyrH / tiers) / H_b));
+    courses = tiers * coursesPerTier;
+    actualWallH = courses * H_b;
+    roofH = 2.4; // 頂部金色角錐頂尖
+    shapeMeta.tiers = [];
 
-      // 後山牆
-      for (const b of tileBricksAlongInterval(gMin, gMax, L_b, staggerShift)) {
-        pushBrick({
-          x: b.center, y: yCenter, z: -D / 2 + T_b / 2,
-          sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04,
-          rx: 0, ry: 0, rz: 0,
-          part: 'gable', side: 'back', course: courses + gc,
-          zone: 'roof_junction'
+    for (let t = 0; t < tiers; t++) {
+      const scale = 1 - t * 0.21;
+      const tw = Math.max(3.6, W * scale);
+      const td = Math.max(3.6, D * scale);
+      shapeMeta.tiers.push({ tw, td, y0: baseOffsetY + t * coursesPerTier * H_b, y1: baseOffsetY + (t + 1) * coursesPerTier * H_b });
+      for (let k = 0; k < coursesPerTier; k++) {
+        const c = t * coursesPerTier + k;
+        const yCenter = baseOffsetY + c * H_b + H_b / 2;
+        const doorHole = (t === 0) ? [[-1.3, 1.3]] : [];
+        addRectRing({
+          y: yCenter, rw: tw, rd: td, course: c,
+          part: 'wall',
+          zone: t === 0 ? 'base_corners' : (t === tiers - 1 ? 'roof_junction' : 'wall_joints'),
+          frontHoles: doorHole
         });
+      }
+    }
+    // 神殿凸出入口門廊
+    const pCourses = Math.max(2, coursesPerTier);
+    const pZ0 = D / 2 - 0.3;
+    const pZ1 = Math.min(BOX_CONSTRAINTS.maxBuildDepth / 2 - 0.4, pZ0 + 2.2);
+    shapeMeta.portal = { w: 3.4, h: pCourses * H_b, z0: pZ0, z1: pZ1 };
+    for (let c = 0; c < pCourses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      for (const dir of [-1, 1]) {
+        pushBrick({ x: dir * 1.45, y: yCenter, z: (pZ0 + pZ1) / 2, sx: T_b * 0.85, sy: H_b - 0.06, sz: pZ1 - pZ0, rx: 0, ry: 0, rz: 0, part: 'wall', side: 'front', course: c, zone: 'ground_openings' });
+      }
+    }
+  } else if (shape === 'lighthouse') {
+    // 🗼 海港圓柱燈塔：下寬上窄圓柱逐層砌磚 ＋ 頂部陽台與發光燈室！
+    const R_bot = Math.min(W, D) * 0.36;
+    const R_top = Math.max(2.1, R_bot * 0.68);
+    const shaftH = Math.max(10, Math.min(20, H));
+    courses = Math.max(6, Math.round(shaftH / H_b));
+    actualWallH = courses * H_b;
+    roofH = Math.max(4.8, R_top * 1.8);
+    shapeMeta.rBot = R_bot;
+    shapeMeta.rTop = R_top;
+    shapeMeta.shaftH = actualWallH;
+
+    for (let c = 0; c < courses; c++) {
+      const frac = c / Math.max(1, courses - 1);
+      const r = R_bot + (R_top - R_bot) * frac;
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      const inDoor = c * H_b < 3.4;
+      addCircularRing({
+        y: yCenter, radius: r, course: c,
+        part: 'wall',
+        zone: c < 2 ? 'base_corners' : (c >= courses - 2 ? 'roof_junction' : (c > courses * 0.6 ? 'upper_tower' : 'wall_joints')),
+        skipAngleFn: inDoor ? (th) => Math.sin(th) > 0.88 && Math.abs(Math.cos(th)) * r < 1.2 : null
+      });
+    }
+    openings.push({ type: 'door', side: 'front', x: 0, y0: 0, y1: 3.3, w: 2.2, customZ: R_bot - 0.25 });
+  } else if (shape === 'pagoda') {
+    // 🏯 東方亭台／中正紀念堂：台階基座 ＋ 梯形承重主殿 ＋ 雙層飛簷八角藍瓦屋頂！
+    const podiumCourses = 2;
+    const hallCourses = Math.max(4, Math.round(Math.min(12, Math.max(6, H * 0.72)) / H_b));
+    courses = podiumCourses + hallCourses;
+    actualWallH = courses * H_b;
+    roofH = Math.max(5.8, Math.min(9.5, Math.min(W, D) * 0.56));
+
+    // 下層寬廣基座台階
+    for (let c = 0; c < podiumCourses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      addRectRing({ y: yCenter, rw: W, rd: D, course: c, part: 'wall', zone: 'base_corners', frontHoles: [[-1.6, 1.6]] });
+    }
+    // 中層略微收斂的主殿堂（白糖霜外牆＋中央圓拱門）
+    const hallW = W * 0.78;
+    const hallD = D * 0.76;
+    const podiumTopY = baseOffsetY + podiumCourses * H_b;
+    shapeMeta.hallW = hallW;
+    shapeMeta.hallD = hallD;
+    shapeMeta.podiumTopY = podiumTopY;
+    for (let k = 0; k < hallCourses; k++) {
+      const c = podiumCourses + k;
+      const taper = 1 - (k / hallCourses) * 0.08;
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      const inArch = (k * H_b) < (hallCourses * H_b * 0.62);
+      addRectRing({
+        y: yCenter, rw: hallW * taper, rd: hallD * taper, course: c,
+        part: 'wall', zone: k >= hallCourses - 2 ? 'roof_junction' : 'wall_joints',
+        frontHoles: inArch ? [[-1.4, 1.4]] : []
+      });
+    }
+    openings.push({ type: 'door', side: 'front', x: 0, y0: podiumCourses * H_b, y1: podiumCourses * H_b + hallCourses * H_b * 0.62, w: 2.7, customZ: hallD / 2 - 0.15 });
+  } else if (shape === 'castle') {
+    // 🏰 童話多塔城堡：中央大廳主殿（含山牆）＋ 四角獨立圓形角樓尖塔！
+    const keepW = W * 0.72;
+    const keepD = D * 0.68;
+    const keepH = Math.max(7, Math.min(14, H));
+    courses = Math.max(5, Math.round(keepH / H_b));
+    actualWallH = courses * H_b;
+    roofH = Math.max(4.2, keepW * 0.46);
+    const turretR = Math.max(1.5, Math.min(2.1, W * 0.17));
+    const turretCourses = courses + Math.max(2, Math.round(2.4 / H_b));
+    shapeMeta.keepW = keepW;
+    shapeMeta.keepD = keepD;
+    shapeMeta.turretR = turretR;
+    shapeMeta.turretH = turretCourses * H_b;
+    shapeMeta.turretCoords = [
+      [-W / 2 + turretR,  D / 2 - turretR],
+      [ W / 2 - turretR,  D / 2 - turretR],
+      [-W / 2 + turretR, -D / 2 + turretR],
+      [ W / 2 - turretR, -D / 2 + turretR]
+    ];
+
+    // 中央主殿四面牆
+    const gateH = Math.min(4.2, actualWallH * 0.54);
+    for (let c = 0; c < courses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      const inGate = c * H_b < gateH;
+      const inHallWin = c * H_b >= gateH + 0.8 && c * H_b <= actualWallH - H_b;
+      addRectRing({
+        y: yCenter, rw: keepW, rd: keepD, course: c,
+        part: 'wall', zone: c < 2 ? 'ground_openings' : 'wall_joints',
+        frontHoles: inGate ? [[-1.4, 1.4]] : (inHallWin ? [[-1.3, 1.3]] : [])
+      });
+    }
+    // 主殿前後山形三角牆
+    gableCoursesCount = Math.max(2, Math.floor((roofH * 0.85) / H_b));
+    for (let gc = 0; gc < gableCoursesCount; gc++) {
+      const frac = Math.max(0.12, 1 - (gc + 0.65) / gableCoursesCount);
+      const spanW = Math.max(1.8, (keepW - 0.3) * frac);
+      const yCenter = baseOffsetY + actualWallH + gc * H_b + H_b / 2;
+      for (const b of tileBricksAlongInterval(-spanW / 2, spanW / 2, L_b, 0)) {
+        pushBrick({ x: b.center, y: yCenter, z: keepD / 2 - T_b / 2, sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04, rx: 0, ry: 0, rz: 0, part: 'gable', side: 'front', course: courses + gc, zone: 'roof_junction' });
+        pushBrick({ x: b.center, y: yCenter, z: -keepD / 2 + T_b / 2, sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04, rx: 0, ry: 0, rz: 0, part: 'gable', side: 'back', course: courses + gc, zone: 'roof_junction' });
+      }
+    }
+    // 四座獨立圓形角樓塔
+    for (const [tx, tz] of shapeMeta.turretCoords) {
+      for (let c = 0; c < turretCourses; c++) {
+        const yCenter = baseOffsetY + c * H_b + H_b / 2;
+        addCircularRing({
+          cx: tx, cz: tz, y: yCenter, radius: turretR, thick: Math.min(T_b, 1.1),
+          course: c, part: 'wall', zone: c >= courses ? 'upper_tower' : 'base_corners'
+        });
+      }
+    }
+    openings.push({ type: 'door', side: 'front', x: 0, y0: 0, y1: gateH, w: 2.7, customZ: keepD / 2 - 0.15 });
+    openings.push({ type: 'window', side: 'front', x: 0, y0: gateH + 0.8, y1: actualWallH - 0.4, w: 2.5, customZ: keepD / 2 - 0.15 });
+  } else if (shape === 'church') {
+    // ⛪ 哥德鐘樓教堂：長型主殿（雙坡＋山形牆）＋ 前凸高聳鐘樓尖塔＋小門廊！
+    const naveW = Math.min(W, 10.5);
+    const naveD = Math.max(10.5, D * 0.82);
+    const naveH = Math.max(6.5, Math.min(11, H * 0.78));
+    courses = Math.max(5, Math.round(naveH / H_b));
+    actualWallH = courses * H_b;
+    const naveRoofH = Math.round(naveW * 0.48 * 10) / 10;
+    const towerW = Math.min(4.2, naveW * 0.42);
+    const towerD = 3.8;
+    const towerCourses = courses + Math.max(4, Math.round((naveRoofH + 3.2) / H_b));
+    roofH = Math.max(naveRoofH, (towerCourses - courses) * H_b + 3.4);
+
+    shapeMeta.naveW = naveW;
+    shapeMeta.naveD = naveD;
+    shapeMeta.naveRoofH = naveRoofH;
+    shapeMeta.towerW = towerW;
+    shapeMeta.towerD = towerD;
+    shapeMeta.towerZ = naveD / 2 - towerD * 0.35;
+    shapeMeta.towerH = towerCourses * H_b;
+
+    // 教堂長型主殿四面牆（左右各 3 扇哥德尖拱窗！）
+    const sideWinHoles = [[-naveD * 0.28 - 0.8, -naveD * 0.28 + 0.8], [-0.8, 0.8], [naveD * 0.28 - 0.8, naveD * 0.28 + 0.8]];
+    for (let c = 0; c < courses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      const inSideWin = c * H_b >= 1.8 && c * H_b <= actualWallH - 1.4;
+      addRectRing({
+        y: yCenter, rw: naveW, rd: naveD, course: c,
+        part: 'wall', zone: c < 2 ? 'base_corners' : 'wall_joints',
+        frontHoles: (c * H_b < 3.6) ? [[-1.3, 1.3]] : [],
+        leftHoles: inSideWin ? sideWinHoles : [],
+        rightHoles: inSideWin ? sideWinHoles : []
+      });
+    }
+    // 主殿前後山形牆
+    gableCoursesCount = Math.max(2, Math.floor(naveRoofH / H_b));
+    for (let gc = 0; gc < gableCoursesCount; gc++) {
+      const frac = Math.max(0.12, 1 - (gc + 0.65) / gableCoursesCount);
+      const spanW = Math.max(1.6, (naveW - 0.3) * frac);
+      const yCenter = baseOffsetY + actualWallH + gc * H_b + H_b / 2;
+      for (const b of tileBricksAlongInterval(-spanW / 2, spanW / 2, L_b, 0)) {
+        pushBrick({ x: b.center, y: yCenter, z: naveD / 2 - T_b / 2, sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04, rx: 0, ry: 0, rz: 0, part: 'gable', side: 'front', course: courses + gc, zone: 'roof_junction' });
+        pushBrick({ x: b.center, y: yCenter, z: -naveD / 2 + T_b / 2, sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04, rx: 0, ry: 0, rz: 0, part: 'gable', side: 'back', course: courses + gc, zone: 'roof_junction' });
+      }
+    }
+    // 前凸鐘樓塔身
+    for (let c = 0; c < towerCourses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      const inDoor = c * H_b < 3.6;
+      const inBell = c >= towerCourses - 2;
+      addRectRing({
+        cz: shapeMeta.towerZ, y: yCenter, rw: towerW, rd: towerD,
+        thick: Math.min(T_b, 1.0), course: c, part: 'wall',
+        zone: c >= courses ? 'upper_tower' : 'ground_openings',
+        frontHoles: (inDoor || inBell) ? [[-1.0, 1.0]] : []
+      });
+    }
+    openings.push({ type: 'door', side: 'front', x: 0, y0: 0, y1: 3.5, w: 2.0, customZ: shapeMeta.towerZ + towerD / 2 - 0.15 });
+    for (const wz of [-naveD * 0.28, 0, naveD * 0.28]) {
+      openings.push({ type: 'window', side: 'left', z: wz, y0: 1.8, y1: actualWallH - 1.4, w: 1.5, customX: -naveW / 2 + 0.2 });
+      openings.push({ type: 'window', side: 'right', z: wz, y0: 1.8, y1: actualWallH - 1.4, w: 1.5, customX: naveW / 2 - 0.2 });
+    }
+  } else if (shape === 'geodesic') {
+    // ⚽ 幾何多面體球屋：窄底座 ＋ 下窄→中寬→上收的球體環形逐磚！
+    const R = Math.min(W, D) * 0.48;
+    const pedCourses = 2;
+    const pedH = pedCourses * H_b;
+    const sphereH = Math.max(8, Math.min(13, R * 1.85));
+    const sphereCourses = Math.max(6, Math.round(sphereH / H_b));
+    courses = pedCourses + sphereCourses;
+    actualWallH = courses * H_b;
+    roofH = 0.7;
+    shapeMeta.radius = R;
+    shapeMeta.pedH = pedH;
+    shapeMeta.sphereH = sphereCourses * H_b;
+
+    // 窄底座（真實還原圖片中窄底座支撐大球體的結構弱點！）
+    for (let c = 0; c < pedCourses; c++) {
+      const yCenter = baseOffsetY + c * H_b + H_b / 2;
+      addCircularRing({ y: yCenter, radius: Math.max(2.2, R * 0.50), course: c, part: 'wall', zone: 'base_corners' });
+    }
+    // 球體主體（從下窄 0.58R 膨脹至赤道 1.0R 再收斂至頂部 0.34R）
+    for (let k = 0; k < sphereCourses; k++) {
+      const t = (k + 0.5) / sphereCourses; // 0 -> 1
+      const lat = (t - 0.48) * Math.PI * 0.84;
+      const r = Math.max(1.8, R * Math.cos(lat));
+      const yCenter = baseOffsetY + pedH + k * H_b + H_b / 2;
+      const inFrontWin = t > 0.36 && t < 0.64;
+      addCircularRing({
+        y: yCenter, radius: r, course: pedCourses + k,
+        part: 'wall', zone: t > 0.7 ? 'roof_junction' : 'wall_joints',
+        skipAngleFn: inFrontWin ? (th) => Math.sin(th) > 0.90 && Math.abs(Math.cos(th)) * r < 1.1 : null
+      });
+    }
+    openings.push({ type: 'window', side: 'front', x: 0, y0: pedH + sphereCourses * H_b * 0.36, y1: pedH + sphereCourses * H_b * 0.64, w: 2.1, customZ: R - 0.25 });
+  } else {
+    // =========================================================================
+    // B. 經典 5 大矩形屋型（雙坡 gable / A字形 aframe / 尖塔 steep / 單坡 shed / 平頂 flat）
+    // =========================================================================
+    const isAFrame = shape === 'aframe';
+    courses = isAFrame ? 1 : Math.max(4, Math.round(H / H_b));
+    actualWallH = isAFrame ? H_b : (courses * H_b);
+    roofH = isAFrame ? Math.max(8, H - H_b) : getRoofHeight(design);
+    const totalHeight = actualWallH + roofH;
+
+    openings = buildOpeningsSpec(design, W, D, actualWallH, totalHeight, T_b, H_b, isAFrame);
+
+    const getHolesForCourse = (side, y0, y1) => {
+      const holes = [];
+      for (const op of openings) {
+        if (op.side !== side) continue;
+        const overlap = Math.min(y1, op.y1) - Math.max(y0, op.y0);
+        if (overlap > H_b * 0.25) {
+          const cPos = side === 'front' ? op.x : op.z;
+          holes.push([cPos - op.w * 0.5, cPos + op.w * 0.5]);
+        }
+      }
+      return holes;
+    };
+
+    for (let c = 0; c < courses; c++) {
+      const y0 = c * H_b;
+      const y1 = y0 + H_b;
+      const yCenter = baseOffsetY + y0 + H_b * 0.5;
+      addRectRing({
+        y: yCenter, rw: W, rd: D, course: c, part: 'wall',
+        zone: c >= courses - 2 ? 'roof_junction' : (c <= 2 ? 'base_corners' : 'wall_joints'),
+        frontHoles: getHolesForCourse('front', y0, y1),
+        leftHoles: getHolesForCourse('left', y0, y1),
+        rightHoles: getHolesForCourse('right', y0, y1)
+      });
+    }
+
+    if (shape === 'gable' || shape === 'steep' || shape === 'shed' || isAFrame) {
+      gableCoursesCount = Math.max(2, Math.floor(roofH / H_b));
+      const isShed = shape === 'shed';
+      for (let gc = 0; gc < gableCoursesCount; gc++) {
+        const yAbs0 = actualWallH + gc * H_b;
+        const yAbs1 = yAbs0 + H_b;
+        const yCenter = baseOffsetY + actualWallH + gc * H_b + H_b * 0.5;
+        const frac = Math.max(0.08, 1 - (gc + 0.68) / gableCoursesCount);
+        const spanW = isAFrame ? Math.max(1.8, W * (0.14 + 0.86 * frac)) : Math.max(1.4, (W - 0.2) * frac);
+        const gMin = isShed ? (-W / 2 + 0.15) : (-spanW / 2);
+        const gMax = isShed ? (gMin + spanW) : (spanW / 2);
+        const shift = (isRunning && (courses + gc) % 2 === 1) ? L_b * 0.5 : 0;
+
+        const frontGableHoles = isAFrame ? getHolesForCourse('front', yAbs0, yAbs1) : [];
+        for (const [s0, s1] of subtractHoles(gMin, gMax, frontGableHoles)) {
+          for (const b of tileBricksAlongInterval(s0, s1, L_b, shift)) {
+            pushBrick({ x: b.center, y: yCenter, z: D / 2 - T_b / 2, sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04, rx: 0, ry: 0, rz: 0, part: 'gable', side: 'front', course: courses + gc, zone: isAFrame && yAbs0 < totalHeight * 0.35 ? 'ground_openings' : 'roof_junction' });
+          }
+        }
+        for (const b of tileBricksAlongInterval(gMin, gMax, L_b, shift)) {
+          pushBrick({ x: b.center, y: yCenter, z: -D / 2 + T_b / 2, sx: b.len - 0.08, sy: H_b - 0.06, sz: T_b - 0.04, rx: 0, ry: 0, rz: 0, part: 'gable', side: 'back', course: courses + gc, zone: 'roof_junction' });
+        }
       }
     }
   }
 
-  // --- 3. 結構補強構件（前後向扶壁避開左右 3 cm 夾具區 ＋ 內部剪力牆）---
+  // --- 3. 通用結構補強構件（前後向扶壁避開左右 3 cm 夾具區 ＋ 內部剪力牆）---
   if (design.reinforcements?.buttresses) {
-    const buttressCourses = Math.max(2, Math.floor((isAFrame ? gableCoursesCount : courses) * 0.55));
+    const buttressCourses = Math.max(2, Math.floor(Math.max(courses, gableCoursesCount) * 0.5));
     const corners = [{ sx: -1, sz: 1 }, { sx: 1, sz: 1 }, { sx: -1, sz: -1 }, { sx: 1, sz: -1 }];
     for (const corner of corners) {
       for (let c = 0; c < buttressCourses; c++) {
         const taper = 1 - (c / buttressCourses) * 0.45;
-        const proj = Math.max(1.2, Math.min(2.2, (BOX_CONSTRAINTS.maxBuildDepth - D) * 0.45) * taper);
+        const proj = Math.max(1.2, Math.min(2.0, (BOX_CONSTRAINTS.maxBuildDepth - D) * 0.4) * taper);
         const yCenter = baseOffsetY + c * H_b + H_b / 2;
         pushBrick({
-          x: corner.sx * (W / 2 - 0.75),
-          y: yCenter,
-          z: corner.sz * (D / 2 + proj / 2 - 0.1),
-          sx: 1.46, sy: H_b - 0.06, sz: proj,
-          rx: 0, ry: 0, rz: 0,
-          part: 'buttress', course: c, zone: 'base_corners'
+          x: corner.sx * (Math.min(W, 11) / 2 - 0.75), y: yCenter, z: corner.sz * (D / 2 + proj / 2 - 0.1),
+          sx: 1.46, sy: H_b - 0.06, sz: proj, rx: 0, ry: 0, rz: 0, part: 'buttress', course: c, zone: 'base_corners'
         });
       }
     }
   }
 
   if (design.reinforcements?.shearWall) {
-    const shearCourses = isAFrame ? Math.max(3, Math.floor(gableCoursesCount * 0.65)) : courses;
+    const shearCourses = Math.max(3, Math.floor(courses * 0.75));
+    const innerW = Math.max(2.5, Math.min(W, 10) - T_b * 2 - 0.6);
     for (let c = 0; c < shearCourses; c++) {
       const yCenter = baseOffsetY + c * H_b + H_b / 2;
-      const frac = isAFrame ? Math.max(0.25, 1 - c / Math.max(1, gableCoursesCount)) : 1;
-      const innerW = Math.max(2.5, (W - T_b * 2 - 0.4) * frac);
       for (const b of tileBricksAlongInterval(-innerW / 2, innerW / 2, L_b, 0)) {
-        pushBrick({
-          x: b.center, y: yCenter, z: 0,
-          sx: b.len - 0.08, sy: H_b - 0.06, sz: 0.96,
-          rx: 0, ry: 0, rz: 0,
-          part: 'shearwall', course: c, zone: 'wall_joints'
-        });
+        pushBrick({ x: b.center, y: yCenter, z: 0, sx: b.len - 0.08, sy: H_b - 0.06, sz: 0.96, rx: 0, ry: 0, rz: 0, part: 'shearwall', course: c, zone: 'wall_joints' });
       }
     }
   }
@@ -435,33 +654,37 @@ export function generateBrickLayout(design) {
   // --- 4. 重心高度計算 & 實體包絡掃描 ---
   let weightedY = 0;
   let totalMass = 0;
-  let maxAbsX = W / 2;
-  let maxAbsZ = D / 2;
+  let maxAbsX = W / 2 * 0.85;
+  let maxAbsZ = D / 2 * 0.85;
   let maxTopY = baseOffsetY + actualWallH;
 
   for (const b of bricks) {
     const mainLen = Math.max(b.sx, b.sz);
-    const m = BRICK_SPEC.weightGrams * Math.min(1, Math.max(0.35, mainLen / L_b));
+    const m = BRICK_SPEC.weightGrams * Math.min(1, Math.max(0.32, mainLen / L_b));
     weightedY += b.y * m;
     totalMass += m;
 
-    maxAbsX = Math.max(maxAbsX, Math.abs(b.x) + b.sx * 0.5);
-    maxAbsZ = Math.max(maxAbsZ, Math.abs(b.z) + b.sz * 0.5);
+    const cosY = Math.abs(Math.cos(b.ry || 0));
+    const sinY = Math.abs(Math.sin(b.ry || 0));
+    const hx = (b.sx * cosY + b.sz * sinY) * 0.5;
+    const hz = (b.sx * sinY + b.sz * cosY) * 0.5;
+    maxAbsX = Math.max(maxAbsX, Math.abs(b.x) + hx);
+    maxAbsZ = Math.max(maxAbsZ, Math.abs(b.z) + hz);
     maxTopY = Math.max(maxTopY, b.y + b.sy * 0.5);
   }
 
   const roofWeightMult = design.roofWeight === 'light' ? 0.34 : (design.roofWeight === 'heavy' ? 0.88 : 0.56);
   const customRoofMass = Math.round((W * D * roofWeightMult) * 10) / 10;
-  weightedY += (roofYBase + roofH * 0.45) * customRoofMass;
+  weightedY += (baseOffsetY + actualWallH + roofH * 0.45) * customRoofMass;
   totalMass += customRoofMass;
 
-  const roofExtraX = design.roofType === 'flat' ? 0.3 : overhangX;
-  const roofExtraZ = design.roofType === 'flat' ? 0.3 : overhangZ;
-  maxAbsX = Math.max(maxAbsX, W / 2 + roofExtraX);
-  maxAbsZ = Math.max(maxAbsZ, D / 2 + roofExtraZ);
-  maxTopY = Math.max(maxTopY, roofYBase + roofH + 0.65);
+  const extraRoofX = ['igloo', 'step_pyramid', 'lighthouse', 'geodesic', 'flat'].includes(shape) ? 0.25 : overhangX;
+  const extraRoofZ = ['igloo', 'step_pyramid', 'lighthouse', 'geodesic', 'flat'].includes(shape) ? 0.25 : overhangZ;
+  maxAbsX = Math.max(maxAbsX, maxAbsX + (shape === 'pagoda' ? 0.65 : extraRoofX * 0.5));
+  maxAbsZ = Math.max(maxAbsZ, maxAbsZ + (shape === 'pagoda' ? 0.65 : extraRoofZ * 0.5));
+  maxTopY = Math.max(maxTopY, baseOffsetY + actualWallH + roofH);
 
-  const centerOfGravityY = totalMass > 0 ? weightedY / totalMass : totalHeight * 0.45;
+  const centerOfGravityY = totalMass > 0 ? weightedY / totalMass : (baseOffsetY + actualWallH + roofH) * 0.45;
   const actualSpanX = Math.round(maxAbsX * 2 * 10) / 10;
   const actualSpanZ = Math.round(maxAbsZ * 2 * 10) / 10;
   const actualTotalH = Math.round(maxTopY * 10) / 10;
@@ -473,28 +696,29 @@ export function generateBrickLayout(design) {
   const complianceIssues = [];
 
   if (clampViolationX) {
-    const intrudeEachSide = Math.round(((actualSpanX - BOX_CONSTRAINTS.maxBuildWidth) / 2) * 10) / 10;
-    complianceIssues.push(`寬度超出夾具淨空區（含屋簷實際寬 ${actualSpanX} cm > 上限 ${BOX_CONSTRAINTS.maxBuildWidth} cm，已侵犯左右 ${BOX_CONSTRAINTS.clampMarginX} cm 夾具區各約 ${intrudeEachSide} cm）`);
+    const intrude = Math.round(((actualSpanX - BOX_CONSTRAINTS.maxBuildWidth) / 2) * 10) / 10;
+    complianceIssues.push(`寬度超出夾具淨空區（實際寬 ${actualSpanX} cm > 上限 ${BOX_CONSTRAINTS.maxBuildWidth} cm，侵犯左右 ${BOX_CONSTRAINTS.clampMarginX} cm 夾具各約 ${intrude} cm）`);
   }
   if (depthViolationZ) {
-    complianceIssues.push(`深度超出 ${BOX_CONSTRAINTS.maxBuildDepth} cm 裝箱限界（含屋簷／扶壁實際深 ${actualSpanZ} cm > 上限 ${BOX_CONSTRAINTS.maxBuildDepth} cm）`);
+    complianceIssues.push(`深度超出 ${BOX_CONSTRAINTS.maxBuildDepth} cm 裝箱限界（實際深 ${actualSpanZ} cm > 上限 ${BOX_CONSTRAINTS.maxBuildDepth} cm）`);
   }
   if (heightViolationY) {
     complianceIssues.push(`總高度超出 ${BOX_CONSTRAINTS.maxHeight} cm 盒子上限（實際總高 ${actualTotalH} cm > 上限 ${BOX_CONSTRAINTS.maxHeight} cm）`);
   }
 
-  // 依實際磚長折算整數需求磚塊數（避免半塊磚被誤當成整塊灌水！）
   const wallCountEq = Math.ceil(eqLengths.walls);
   const gableCountEq = Math.ceil(eqLengths.gable);
   const reinforceCountEq = Math.ceil(eqLengths.reinforcement);
   const netBricks = wallCountEq + gableCountEq + reinforceCountEq;
   const totalWithBuffer = Math.ceil(netBricks * (1 + BRICK_SPEC.bufferRatio));
-  const icingGrams = Math.round(netBricks * BRICK_SPEC.icingGramsPerBrick + 24);
+  const icingGrams = Math.round(netBricks * BRICK_SPEC.icingGramsPerBrick + 26);
   const totalWeightGrams = Math.round(totalMass + icingGrams);
 
   return {
     bricks,
     openings,
+    shape,
+    shapeMeta,
     counts: {
       walls: wallCountEq,
       gable: gableCountEq,

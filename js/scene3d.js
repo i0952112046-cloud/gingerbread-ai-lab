@@ -430,17 +430,249 @@ export class Gingerbread3DEngine {
   }
 
   _buildRoofSlab(design, layout) {
+    const shape = layout.shape || design.roofType || 'gable';
+    const meta = layout.shapeMeta || {};
     const W = Number(design.width);
     const D = Number(design.depth);
-    const roofY = layout.metrics.baseOffsetY + layout.metrics.actualWallH;
+    const baseY = layout.metrics.baseOffsetY;
+    const roofY = baseY + layout.metrics.actualWallH;
     const roofH = layout.metrics.roofH;
-    const ox = layout.metrics.overhangX ?? 0.6;
-    const oz = layout.metrics.overhangZ ?? 0.7;
+    const ox = layout.metrics.overhangX ?? 0.55;
+    const oz = layout.metrics.overhangZ ?? 0.65;
 
     const slabMat = new THREE.MeshStandardMaterial({ color: 0xc97b42, roughness: 0.72 });
-    const frostMat = new THREE.MeshStandardMaterial({ color: 0xfff8ee, roughness: 0.4 });
+    const frostMat = new THREE.MeshStandardMaterial({ color: 0xfff8ee, roughness: 0.38 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.28, metalness: 0.45 });
+    const blueTileMat = new THREE.MeshStandardMaterial({ color: 0x1b4e89, roughness: 0.48, metalness: 0.12 });
+    const glowMat = new THREE.MeshStandardMaterial({ color: 0xffe999, emissive: 0xffb830, emissiveIntensity: 0.85, roughness: 0.2 });
 
-    if (design.roofType === 'flat') {
+    if (shape === 'igloo') {
+      // 🧊 極地冰屋：頂部雪白圓頂蓋 ＋ 前方拱形隧道屋頂
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(Math.max(1.5, (meta.radius || 5) * 0.34), 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), frostMat);
+      cap.position.set(0, roofY - 0.25, 0);
+      this.slabGroup.add(cap);
+
+      const tLen = Math.max(1.8, (meta.tunnelZ1 || 7) - (meta.tunnelZ0 || 4.5) + 0.5);
+      const tMidZ = ((meta.tunnelZ0 || 4.5) + (meta.tunnelZ1 || 7)) * 0.5;
+      const archR = (meta.tunnelW || 3.4) * 0.54;
+      const archGeo = new THREE.CylinderGeometry(archR, archR, tLen, 16, 1, false, 0, Math.PI);
+      const arch = new THREE.Mesh(archGeo, slabMat);
+      arch.rotation.z = Math.PI / 2;
+      arch.rotation.y = Math.PI / 2;
+      arch.position.set(0, baseY + (meta.tunnelH || 3.5) - 0.2, tMidZ);
+      arch.castShadow = true;
+      this.slabGroup.add(arch);
+
+      const archSnow = new THREE.Mesh(new THREE.CylinderGeometry(archR + 0.14, archR + 0.14, tLen + 0.1, 16, 1, false, 0.25, Math.PI - 0.5), frostMat);
+      archSnow.rotation.z = Math.PI / 2;
+      archSnow.rotation.y = Math.PI / 2;
+      archSnow.position.copy(arch.position);
+      this.slabGroup.add(archSnow);
+    } else if (shape === 'step_pyramid') {
+      // 🔺 埃及階梯金字塔：金色頂尖 ＋ 每層白色糖霜階梯邊框 ＋ 神殿入口頂蓋
+      const topTier = meta.tiers?.[meta.tiers.length - 1] || { tw: 4, td: 4, y1: roofY };
+      const topR = Math.hypot(topTier.tw, topTier.td) * 0.48;
+      const apex = new THREE.Mesh(new THREE.ConeGeometry(topR, roofH + 0.4, 4), goldMat);
+      apex.rotation.y = Math.PI / 4;
+      apex.position.set(0, roofY + roofH / 2, 0);
+      apex.castShadow = true;
+      this.slabGroup.add(apex);
+
+      for (const tier of (meta.tiers || [])) {
+        const ledge = new THREE.Mesh(new THREE.BoxGeometry(tier.tw + 0.24, 0.18, tier.td + 0.24), frostMat);
+        ledge.position.set(0, tier.y1 + 0.06, 0);
+        this.slabGroup.add(ledge);
+      }
+
+      if (meta.portal) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(meta.portal.w + 0.4, 0.42, meta.portal.z1 - meta.portal.z0 + 0.5), frostMat);
+        cap.position.set(0, baseY + meta.portal.h + 0.2, (meta.portal.z0 + meta.portal.z1) / 2);
+        this.slabGroup.add(cap);
+      }
+    } else if (shape === 'lighthouse') {
+      // 🗼 海港圓柱燈塔：觀景陽台欄杆 ＋ 360° 發光燈室 ＋ 彩色圓錐尖頂！
+      const rTop = meta.rTop || 2.6;
+      const deckR = rTop + 1.15;
+      const deck = new THREE.Mesh(new THREE.CylinderGeometry(deckR, deckR * 0.94, 0.5, 20), slabMat);
+      deck.position.set(0, roofY + 0.25, 0);
+      this.slabGroup.add(deck);
+      const deckSnow = new THREE.Mesh(new THREE.CylinderGeometry(deckR + 0.1, deckR + 0.1, 0.16, 20), frostMat);
+      deckSnow.position.set(0, roofY + 0.55, 0);
+      this.slabGroup.add(deckSnow);
+
+      // 陽台圓環扶手與小柱
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(deckR - 0.15, 0.12, 8, 24), slabMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(0, roofY + 1.45, 0);
+      this.slabGroup.add(rail);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.0, 6), slabMat);
+        post.position.set(Math.cos(a) * (deckR - 0.15), roofY + 0.95, Math.sin(a) * (deckR - 0.15));
+        this.slabGroup.add(post);
+      }
+
+      // 360° 發光玻璃燈室
+      const lanternH = Math.max(2.0, roofH * 0.44);
+      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 0.78, rTop * 0.78, lanternH, 16), glowMat);
+      lantern.position.set(0, roofY + 0.5 + lanternH / 2, 0);
+      this.slabGroup.add(lantern);
+
+      // 圓錐彩瓦尖頂＋白珠頂球
+      const coneH = Math.max(2.2, roofH * 0.56);
+      const coneMat = new THREE.MeshStandardMaterial({ color: 0xc94a38, roughness: 0.55 });
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(rTop * 1.25, coneH, 16), coneMat);
+      cone.position.set(0, roofY + 0.5 + lanternH + coneH / 2, 0);
+      cone.castShadow = true;
+      this.slabGroup.add(cone);
+
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 12), frostMat);
+      pearl.position.set(0, roofY + 0.5 + lanternH + coneH + 0.25, 0);
+      this.slabGroup.add(pearl);
+    } else if (shape === 'pagoda') {
+      // 🏯 東方亭台／中正紀念堂：雙層藍瓦八角飛簷屋頂 ＋ 白色糖霜簷邊 ＋ 金色寶頂！
+      const hallW = meta.hallW || W * 0.78;
+      const hallD = meta.hallD || D * 0.76;
+      const r1 = Math.max(hallW, hallD) * 0.76;
+      const r2 = r1 * 0.72;
+      const h1 = roofH * 0.42;
+      const h2 = roofH * 0.52;
+
+      // 下層藍瓦八角飛簷
+      const eave1 = new THREE.Mesh(new THREE.ConeGeometry(r1, h1, 8), blueTileMat);
+      eave1.rotation.y = Math.PI / 8;
+      eave1.position.set(0, roofY + h1 * 0.5, 0);
+      eave1.castShadow = true;
+      this.slabGroup.add(eave1);
+
+      const trim1 = new THREE.Mesh(new THREE.TorusGeometry(r1 * 0.94, 0.18, 6, 8), frostMat);
+      trim1.rotation.x = Math.PI / 2;
+      trim1.rotation.z = Math.PI / 8;
+      trim1.position.set(0, roofY + 0.1, 0);
+      this.slabGroup.add(trim1);
+
+      // 中間小層白糖霜過渡環
+      const midDrum = new THREE.Mesh(new THREE.CylinderGeometry(r2 * 0.72, r2 * 0.76, 0.9, 8), frostMat);
+      midDrum.rotation.y = Math.PI / 8;
+      midDrum.position.set(0, roofY + h1 * 0.72, 0);
+      this.slabGroup.add(midDrum);
+
+      // 上層藍瓦八角攢尖頂
+      const eave2 = new THREE.Mesh(new THREE.ConeGeometry(r2, h2, 8), blueTileMat);
+      eave2.rotation.y = Math.PI / 8;
+      eave2.position.set(0, roofY + h1 * 0.8 + h2 * 0.5, 0);
+      eave2.castShadow = true;
+      this.slabGroup.add(eave2);
+
+      const trim2 = new THREE.Mesh(new THREE.TorusGeometry(r2 * 0.94, 0.16, 6, 8), frostMat);
+      trim2.rotation.x = Math.PI / 2;
+      trim2.rotation.z = Math.PI / 8;
+      trim2.position.set(0, roofY + h1 * 0.82, 0);
+      this.slabGroup.add(trim2);
+
+      // 頂部金色葫蘆寶頂
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 14), goldMat);
+      finial.position.set(0, roofY + h1 * 0.8 + h2 + 0.35, 0);
+      this.slabGroup.add(finial);
+    } else if (shape === 'castle') {
+      // 🏰 童話多塔城堡：中央主殿斜頂 ＋ 四角圓錐威化尖塔帽 ＋ 糖霜垛口！
+      const keepW = meta.keepW || W * 0.72;
+      const keepD = meta.keepD || D * 0.68;
+      const halfSpan = keepW / 2 + 0.45;
+      const keepRoofH = roofH * 0.88;
+      const slopeLen = Math.hypot(halfSpan, keepRoofH) + 0.25;
+      const angle = Math.atan2(keepRoofH, halfSpan);
+
+      for (const dir of [-1, 1]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.5, keepD + 0.8), slabMat);
+        panel.position.set(dir * (halfSpan / 2), roofY + keepRoofH / 2 + 0.15, 0);
+        panel.rotation.z = dir * (-angle);
+        panel.castShadow = true;
+        this.slabGroup.add(panel);
+        const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.15, keepD + 0.85), frostMat);
+        frost.position.set(dir * (halfSpan / 2) + dir * 0.06, roofY + keepRoofH / 2 + 0.44, 0);
+        frost.rotation.z = dir * (-angle);
+        this.slabGroup.add(frost);
+      }
+
+      // 四角圓塔尖頂帽
+      const coneMat = new THREE.MeshStandardMaterial({ color: 0xdca05a, roughness: 0.65 });
+      const tR = meta.turretR || 1.7;
+      const tTopY = baseY + (meta.turretH || layout.metrics.actualWallH + 2);
+      for (const [tx, tz] of (meta.turretCoords || [])) {
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(tR + 0.28, tR + 0.18, 0.45, 14), frostMat);
+        collar.position.set(tx, tTopY + 0.2, tz);
+        this.slabGroup.add(collar);
+
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(tR + 0.15, 3.6, 14), coneMat);
+        spire.position.set(tx, tTopY + 0.4 + 1.8, tz);
+        spire.castShadow = true;
+        this.slabGroup.add(spire);
+
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), frostMat);
+        tip.position.set(tx, tTopY + 4.15, tz);
+        this.slabGroup.add(tip);
+      }
+    } else if (shape === 'church') {
+      // ⛪ 哥德鐘樓教堂：主殿雙坡屋頂 ＋ 鐘樓尖塔帽 ＋ 懸吊金鐘 ＋ 薑餅十字架！
+      const naveW = meta.naveW || W;
+      const naveD = meta.naveD || D;
+      const naveRoofH = meta.naveRoofH || 4.5;
+      const halfSpan = naveW / 2 + 0.5;
+      const slopeLen = Math.hypot(halfSpan, naveRoofH) + 0.25;
+      const angle = Math.atan2(naveRoofH, halfSpan);
+
+      for (const dir of [-1, 1]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.5, naveD + 0.9), slabMat);
+        panel.position.set(dir * (halfSpan / 2), roofY + naveRoofH / 2 + 0.15, 0);
+        panel.rotation.z = dir * (-angle);
+        panel.castShadow = true;
+        this.slabGroup.add(panel);
+        const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.15, naveD + 0.95), frostMat);
+        frost.position.set(dir * (halfSpan / 2) + dir * 0.06, roofY + naveRoofH / 2 + 0.44, 0);
+        frost.rotation.z = dir * (-angle);
+        this.slabGroup.add(frost);
+      }
+
+      // 鐘樓尖頂屋頂＋懸掛金鐘＋頂部十字架
+      const tW = meta.towerW || 3.8;
+      const tD = meta.towerD || 3.8;
+      const tZ = meta.towerZ || (naveD / 2 - 1.2);
+      const tTopY = baseY + (meta.towerH || layout.metrics.actualWallH + 6);
+      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.0, 12), goldMat);
+      bell.position.set(0, tTopY - 1.1, tZ);
+      this.slabGroup.add(bell);
+
+      const spireR = Math.hypot(tW, tD) * 0.56;
+      const spireH = 3.0;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(spireR, spireH, 4), slabMat);
+      spire.rotation.y = Math.PI / 4;
+      spire.position.set(0, tTopY + spireH / 2, tZ);
+      spire.castShadow = true;
+      this.slabGroup.add(spire);
+
+      // 十字架
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.8, 0.28), slabMat);
+      crossV.position.set(0, tTopY + spireH + 0.7, tZ);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.3, 0.28), slabMat);
+      crossH.position.set(0, tTopY + spireH + 1.0, tZ);
+      this.slabGroup.add(crossV, crossH);
+    } else if (shape === 'geodesic') {
+      // ⚽ 幾何多面體球屋：頂部圓蓋 ＋ 白色糖霜經緯幾何稜線！
+      const R = meta.radius || 5.2;
+      const midY = baseY + (meta.pedH || 2) + (meta.sphereH || 9) * 0.5;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.36, R * 0.42, 0.45, 8), frostMat);
+      crown.position.set(0, roofY + 0.15, 0);
+      this.slabGroup.add(crown);
+
+      // 糖霜多面體稜線外環
+      for (let i = 0; i < 4; i++) {
+        const hoop = new THREE.Mesh(new THREE.TorusGeometry(R * 0.99, 0.14, 6, 12), frostMat);
+        hoop.rotation.y = (i / 4) * Math.PI;
+        hoop.position.set(0, midY, 0);
+        this.slabGroup.add(hoop);
+      }
+    } else if (shape === 'flat') {
       const m = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.7, D + 0.6), slabMat);
       m.position.set(0, roofY + 0.35, 0);
       m.castShadow = true;
@@ -448,9 +680,7 @@ export class Gingerbread3DEngine {
       const icing = new THREE.Mesh(new THREE.BoxGeometry(W + 0.7, 0.2, D + 0.7), frostMat);
       icing.position.set(0, roofY + 0.76, 0);
       this.slabGroup.add(icing);
-    } else if (design.roofType === 'aframe') {
-      // A字形落地三角屋：兩片大型自製薑餅屋頂直接從屋脊一路落地到底板！
-      const baseY = layout.metrics.baseOffsetY;
+    } else if (shape === 'aframe') {
       const fullH = layout.metrics.actualWallH + roofH;
       const topHalfW = 0.85;
       const botHalfW = W / 2 + ox;
@@ -467,19 +697,15 @@ export class Gingerbread3DEngine {
         panel.castShadow = true;
         this.slabGroup.add(panel);
 
-        // 屋頂面厚糖霜雪條裝飾（呼應經典 A 字薑餅屋！）
         const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, D + oz * 2 + 0.12), frostMat);
         frost.position.set(midX + dir * 0.25, midY + 0.14, 0);
         frost.rotation.z = dir * (-angle);
         this.slabGroup.add(frost);
       }
-
-      // 頂部平圓屋脊糖霜蓋條
       const cap = new THREE.Mesh(new THREE.BoxGeometry(topHalfW * 2 + 0.6, 0.48, D + oz * 2 + 0.15), frostMat);
       cap.position.set(0, baseY + fullH + 0.25, 0);
       this.slabGroup.add(cap);
-    } else if (design.roofType === 'shed') {
-      // 現代單坡斜頂大平面（左高右低，學生自製不計磚）
+    } else if (shape === 'shed') {
       const fullSpan = W + ox * 2;
       const slopeLen = Math.hypot(fullSpan, roofH) + 0.25;
       const angle = Math.atan2(roofH, fullSpan);
@@ -493,8 +719,7 @@ export class Gingerbread3DEngine {
       frost.position.set(0.05, roofY + roofH / 2 + 0.64, 0);
       frost.rotation.z = -angle;
       this.slabGroup.add(frost);
-    } else if (design.roofType === 'gable' || design.roofType === 'steep') {
-      // 山形三角牆已於 brickEngine 逐磚砌築；於內側補一層內縮暗色背板消除屋頂交界漏光縫隙
+    } else if (shape === 'gable' || shape === 'steep') {
       const innerBackingMat = new THREE.MeshStandardMaterial({ color: 0x8d4a22, roughness: 0.82 });
       const gShape = new THREE.Shape();
       gShape.moveTo(-W / 2 + 0.35, 0);
@@ -509,7 +734,6 @@ export class Gingerbread3DEngine {
       rearBacker.position.set(0, roofY, -D / 2 + 0.85);
       this.slabGroup.add(rearBacker);
 
-      // 學生自製雙坡大平面薑餅屋頂片＋糖霜雪層（密合覆蓋山牆頂部）
       const halfSpan = W / 2 + ox;
       const slopeLen = Math.hypot(halfSpan, roofH) + 0.35;
       const angle = Math.atan2(roofH, halfSpan);
@@ -525,18 +749,14 @@ export class Gingerbread3DEngine {
         frost.rotation.z = dir * (-angle);
         this.slabGroup.add(frost);
       }
-    } else if (design.roofType === 'pyramid') {
-      const radius = Math.hypot(W + 0.8, D + 0.8) / 2;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, roofH + 0.4, 4), slabMat);
-      cone.position.set(0, roofY + roofH / 2 + 0.2, 0);
-      cone.rotation.y = Math.PI / 4;
-      cone.scale.set(W / Math.max(W, D), 1, D / Math.max(W, D));
-      cone.castShadow = true;
-      this.slabGroup.add(cone);
     }
   }
 
   _buildIcingTrim(design, layout) {
+    const shape = layout.shape || design.roofType;
+    // 圓形與特殊建築已於 _buildRoofSlab 加上專屬糖霜裝飾，僅為標準矩形屋型加四角糖霜線
+    if (!['gable', 'steep', 'flat', 'shed', 'aframe'].includes(shape)) return;
+
     const W = Number(design.width);
     const D = Number(design.depth);
     const yBase = layout.metrics.baseOffsetY;
@@ -544,13 +764,15 @@ export class Gingerbread3DEngine {
     const roofH = layout.metrics.roofH;
     const icingMat = new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.35 });
 
-    for (const [cx, cz] of [[-W / 2, D / 2], [W / 2, D / 2], [-W / 2, -D / 2], [W / 2, -D / 2]]) {
-      const strip = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, wallH, 8), icingMat);
-      strip.position.set(cx, yBase + wallH / 2, cz);
-      this.icingGroup.add(strip);
+    if (shape !== 'aframe') {
+      for (const [cx, cz] of [[-W / 2, D / 2], [W / 2, D / 2], [-W / 2, -D / 2], [W / 2, -D / 2]]) {
+        const strip = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, wallH, 8), icingMat);
+        strip.position.set(cx, yBase + wallH / 2, cz);
+        this.icingGroup.add(strip);
+      }
     }
 
-    if (design.roofType === 'gable' || design.roofType === 'steep' || design.roofType === 'aframe') {
+    if (shape === 'gable' || shape === 'steep' || shape === 'aframe') {
       const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, D + 1.4, 10), icingMat);
       ridge.rotation.x = Math.PI / 2;
       ridge.position.set(0, yBase + wallH + roofH + 0.55, 0);
@@ -588,12 +810,12 @@ export class Gingerbread3DEngine {
 
       const group = new THREE.Group();
       if (op.side === 'front') {
-        group.position.set(op.x, yMid, D / 2 - T_b * 0.22);
+        group.position.set(op.x, yMid, op.customZ !== undefined ? op.customZ : (D / 2 - T_b * 0.22));
       } else if (op.side === 'left') {
-        group.position.set(-W / 2 + T_b * 0.22, yMid, op.z);
+        group.position.set(op.customX !== undefined ? op.customX : (-W / 2 + T_b * 0.22), yMid, op.z);
         group.rotation.y = -Math.PI / 2;
       } else if (op.side === 'right') {
-        group.position.set(W / 2 - T_b * 0.22, yMid, op.z);
+        group.position.set(op.customX !== undefined ? op.customX : (W / 2 - T_b * 0.22), yMid, op.z);
         group.rotation.y = Math.PI / 2;
       }
 

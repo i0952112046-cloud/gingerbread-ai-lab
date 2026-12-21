@@ -13,12 +13,18 @@ export const BRICK_SPEC = {
 };
 
 export const ROOF_TYPE_META = {
-  gable:   { label: '經典雙坡斜頂 (Gable)',       short: '經典雙坡斜頂', hasGable: true },
-  aframe:  { label: 'A字形落地三角屋 (A-Frame)',  short: 'A字形三角屋',  hasGable: true },
-  steep:   { label: '高聳尖塔斜頂 (Steep)',       short: '高聳尖塔斜頂', hasGable: true },
-  shed:    { label: '現代單坡斜頂 (Shed)',        short: '現代單坡斜頂', hasGable: true },
-  flat:    { label: '現代平屋頂 (Flat)',          short: '現代平屋頂',   hasGable: false },
-  pyramid: { label: '四坡金字塔頂 (Pyramid)',     short: '四坡金字塔頂', hasGable: false }
+  gable:        { icon: '🏠', label: '經典雙坡斜頂屋 (Gable)',       short: '經典雙坡斜頂', hasGable: true,  desc: '四面承重磚牆＋前後三角山牆＋自製雙坡屋頂' },
+  aframe:       { icon: '⛺', label: 'A字形落地三角屋 (A-Frame)',    short: 'A字形三角屋',  hasGable: true,  desc: '全高三角山形磚牆＋雙坡一路落地屋頂' },
+  igloo:        { icon: '🧊', label: '極地圓頂冰屋 (Igloo)',         short: '極地圓頂冰屋', hasGable: false, desc: '逐層環形收斂半球磚拱頂＋拱形入口隧道' },
+  step_pyramid: { icon: '🔺', label: '埃及階梯金字塔 (Pyramid)',     short: '階梯金字塔',   hasGable: false, desc: '多層內縮階梯方環磚牆＋神殿入口＋金字頂尖' },
+  lighthouse:   { icon: '🗼', label: '海港圓柱燈塔 (Lighthouse)',    short: '海港圓柱燈塔', hasGable: false, desc: '下寬上窄圓柱砌磚塔身＋發光燈室＋陽台圓錐頂' },
+  pagoda:       { icon: '🏯', label: '東方亭台／紀念堂 (Pagoda)',    short: '東方亭台樓閣', hasGable: false, desc: '台階基座＋承重主殿＋雙層飛簷八角屋頂＋寶頂' },
+  castle:       { icon: '🏰', label: '童話多塔城堡 (Castle)',        short: '童話多塔城堡', hasGable: true,  desc: '中央主殿山牆＋四角獨立圓形角樓＋尖塔帽' },
+  church:       { icon: '⛪', label: '哥德鐘樓教堂 (Church)',        short: '哥德鐘樓教堂', hasGable: true,  desc: '長型教堂主殿＋前凸鐘樓尖塔＋小門廊＋拱窗' },
+  geodesic:     { icon: '⚽', label: '幾何多面體球屋 (Geodesic)',    short: '多面體球屋',   hasGable: false, desc: '窄底座支撐之球形環砌多面體結構' },
+  steep:        { icon: '🏔️', label: '高聳尖塔斜頂屋 (Steep)',       short: '高聳尖塔斜頂', hasGable: true,  desc: '陡峭高三角山牆＋高聳尖頂' },
+  shed:         { icon: '📐', label: '現代單坡斜頂屋 (Shed)',        short: '現代單坡斜頂', hasGable: true,  desc: '左高右低單向斜坡屋頂＋直角山牆' },
+  flat:         { icon: '🏢', label: '現代平屋頂建築 (Flat)',        short: '現代平屋頂',   hasGable: false, desc: '方正平頂量體＋女兒牆收邊' }
 };
 
 // 課程規定之實體裝箱與振動台夾具規範（19.5 × 19.5 × 30 cm 裝箱限界）
@@ -162,7 +168,7 @@ export const SAMPLE_PRESETS = [
       width: 12,
       depth: 15,
       wallHeight: 14,
-      roofType: 'pyramid',
+      roofType: 'step_pyramid',
       roofWeight: 'heavy',
       bondType: 'stack',
       openingRatio: 35,

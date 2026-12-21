@@ -294,21 +294,13 @@ function analyzeImageLocally(img) {
   const boxH = maxY - minY;
   const aspect = boxH / Math.max(1, boxW);
 
-  // 3. 核心屋頂與造型分類器：同時分析上半部 (2%~54%) 與下半部 (54%~88%) 強邊緣方向！
-  //   - A字形三角屋 (aframe)：上下半部皆呈現強烈的雙向陡斜坡 (50°~78°)，且下半部幾乎沒有垂直側牆！
-  //   - 雙坡/尖塔斜頂 (gable/steep)：上半部有雙向斜坡，下半部為垂直側牆
-  //   - 現代平屋頂 (flat)：頂部幾乎無斜坡，以水平線為主
-  let diagPosEnergy = 0;
-  let diagNegEnergy = 0;
-  let steepDiagEnergy = 0;
-  let gentleDiagEnergy = 0;
-  let horizTopEnergy = 0;
-  let weightedSlopeDeg = 0;
-  let totalDiagEnergy = 0;
+  // 3. 多特徵建築原型辨識器（支援 12 種造型：亭台/教堂/城堡/冰屋/金字塔/球體屋/燈塔/雙坡/A字屋/尖塔/單坡/平頂）
+  let diagPosEnergy = 0, diagNegEnergy = 0, steepDiagEnergy = 0, gentleDiagEnergy = 0;
+  let horizTopEnergy = 0, weightedSlopeDeg = 0, totalDiagEnergy = 0;
+  let lowerDiagPos = 0, lowerDiagNeg = 0, lowerVertEnergy = 0;
 
-  let lowerDiagPos = 0;
-  let lowerDiagNeg = 0;
-  let lowerVertEnergy = 0;
+  // 輔助色彩與亮度特徵（辨識中正紀念堂藍瓦屋頂、燈塔頂部強光、雪白冰屋圓頂）
+  let topBluePixels = 0, topTotalPixels = 0, topBrightCenter = 0;
 
   const roiX0 = Math.floor(minX + boxW * 0.06);
   const roiX1 = Math.ceil(maxX - boxW * 0.06);
@@ -320,13 +312,19 @@ function analyzeImageLocally(img) {
   for (let y = roiY0; y <= lowerY1; y++) {
     for (let x = roiX0; x <= roiX1; x++) {
       const i = y * w + x;
+      if (y <= minY + boxH * 0.42) {
+        topTotalPixels++;
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        if (b > r * 1.25 && b > 65 && b > g * 1.05) topBluePixels++;
+        if (Math.abs(x - (minX + boxW * 0.5)) < boxW * 0.16 && r > 225 && g > 200) topBrightCenter++;
+      }
+
       const mag = magArr[i];
       if (mag < strongThresh) continue;
 
       let deg = Math.atan2(gxArr[i], -gyArr[i]) * (180 / Math.PI);
       if (deg < 0) deg += 180;
       if (deg >= 180) deg -= 180;
-
       const slope = deg <= 90 ? deg : (180 - deg);
 
       if (y <= roiY1) {
@@ -341,10 +339,8 @@ function analyzeImageLocally(img) {
           else gentleDiagEnergy += mag;
         }
       } else {
-        // 下半部 (54%~88%)：區分「垂直牆身 (78°~90°)」vs「A字形一路落地的斜屋頂 (50°~77°)」
-        if (slope >= 78) {
-          lowerVertEnergy += mag;
-        } else if (slope >= 50 && slope <= 77) {
+        if (slope >= 78) lowerVertEnergy += mag;
+        else if (slope >= 50 && slope <= 77) {
           if (deg < 90) lowerDiagNeg += mag;
           else lowerDiagPos += mag;
         }
@@ -367,8 +363,12 @@ function analyzeImageLocally(img) {
     return rx > lx ? (rx - lx) / Math.max(1, boxW) : 0.7;
   };
   const topSpan = scanSpan(0.03, 0.14);
-  const midSpan = scanSpan(0.50, 0.78);
+  const upperMidSpan = scanSpan(0.24, 0.38);
+  const midSpan = scanSpan(0.46, 0.64);
+  const botSpan = scanSpan(0.76, 0.90);
   const topRatio = topSpan / Math.max(0.25, midSpan);
+  const blueTopRatio = topBluePixels / Math.max(1, topTotalPixels);
+  const brightCenterRatio = topBrightCenter / Math.max(1, topTotalPixels);
 
   const avgSlopeDeg = totalDiagEnergy > 0 ? Math.round(weightedSlopeDeg / totalDiagEnergy) : 0;
   const minSide = Math.min(diagPosEnergy, diagNegEnergy);
@@ -389,24 +389,33 @@ function analyzeImageLocally(img) {
   let roofType = 'gable';
   let roofReason = `偵測到清晰雙向斜坡屋頂線條（平均坡度約 ${avgSlopeDeg || 38}°），自動判別為經典雙坡斜頂`;
 
-  if (diagVsFlat < 0.75 && topRatio >= 0.76) {
+  if (blueTopRatio >= 0.045) {
+    roofType = 'pagoda';
+    roofReason = '偵測到頂部藍瓦多層飛簷特徵，自動判別為東方亭台／紀念堂建築';
+  } else if (botSpan < midSpan * 0.76 && topSpan < midSpan * 0.72 && midSpan > 0.65) {
+    roofType = 'geodesic';
+    roofReason = '偵測到中段膨脹、上下收斂之球體多面體輪廓，自動判別為幾何多面體球屋';
+  } else if (brightCenterRatio >= 0.04 && aspect >= 0.85 && upperMidSpan < 0.68) {
+    roofType = 'lighthouse';
+    roofReason = '偵測到高聳塔身與頂部發光燈室特徵，自動判別為海港圓柱燈塔';
+  } else if (diagVsFlat < 0.75 && topRatio >= 0.76) {
     roofType = 'flat';
     roofReason = `頂部以水平邊緣為主（斜坡線比例極低、頂寬比 ${Math.round(topRatio * 100)}%），自動判別為現代平屋頂`;
   } else if (isAFrameShape) {
     roofType = 'aframe';
-    roofReason = `偵測到上下貫穿落地的雙側陡斜坡（平均坡度約 ${avgSlopeDeg}°、無垂直側牆），自動判別為 A字形落地三角屋`;
+    roofReason = `偵測到上下貫穿落地的雙側陡斜坡（平均坡度約 ${avgSlopeDeg}°），自動判別為 A字形落地三角屋`;
   } else if (totalDiagEnergy > 0 && sideBalance < 0.34 && diagVsFlat >= 0.9) {
     roofType = 'shed';
-    roofReason = `偵測到明顯單向斜坡邊緣（單側斜坡主導、坡度約 ${avgSlopeDeg}°），自動判別為現代單坡斜頂`;
+    roofReason = `偵測到明顯單向斜坡邊緣（坡度約 ${avgSlopeDeg}°），自動判別為現代單坡斜頂`;
+  } else if (topSpan < 0.34 && upperMidSpan < 0.64 && botSpan > 0.84 && avgSlopeDeg >= 30 && avgSlopeDeg <= 50) {
+    roofType = 'step_pyramid';
+    roofReason = `偵測到由下往上層層收斂的階梯角錐輪廓，自動判別為埃及階梯金字塔`;
   } else if (
     (avgSlopeDeg >= 52 && steepDiagEnergy > gentleDiagEnergy * 1.15) ||
     (aspect >= 1.22 && avgSlopeDeg >= 46 && topRatio < 0.38)
   ) {
     roofType = 'steep';
     roofReason = `偵測到陡峭雙側尖塔斜坡（平均坡度約 ${avgSlopeDeg}°），自動判別為高聳尖塔斜頂`;
-  } else if (avgSlopeDeg > 0 && avgSlopeDeg <= 27 && topRatio >= 0.34 && topRatio <= 0.68) {
-    roofType = 'pyramid';
-    roofReason = `偵測到四面緩坡收斂（平均坡度約 ${avgSlopeDeg}°），自動判別為四坡金字塔頂`;
   }
 
   // 4. 檢查左右對稱性
@@ -496,7 +505,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
   "width": 數字(6到12之間的1.5倍數，建築正面寬度公分，最高12cm以保留左右3cm夾具淨空),
   "depth": 數字(6到15之間的1.5倍數，建築深度公分，最高15cm),
   "wallHeight": 整數(7到21之間，不含屋頂的牆體高度公分，確保含屋頂≤30cm),
-  "roofType": "gable" 或 "aframe"(A字形斜屋頂一路落地無垂直側牆) 或 "steep" 或 "shed" 或 "flat" 或 "pyramid"（請精準判別圖中的屋頂與建築形式）,
+  "roofType": "從以下12種精準挑選最貼近圖中建築原型的代碼：gable(經典雙坡屋)、aframe(A字形落地三角屋)、igloo(極地圓頂冰屋)、step_pyramid(階梯金字塔)、lighthouse(圓柱燈塔)、pagoda(東方亭台/中正紀念堂飛簷)、castle(多塔童話城堡)、church(哥德鐘樓教堂)、geodesic(多面體球體屋)、steep(高聳尖塔斜頂)、shed(單坡斜頂)、flat(現代平屋頂)",
   "roofReason": "用15字內簡短說明為何判別為此屋頂形式",
   "roofWeight": "light" 或 "medium" 或 "heavy"（依屋頂造型與裝飾估計學生自製屋頂的重量感）,
   "bondType": "running"(若有畫錯縫砌磚) 或 "stack"(若看起來直疊或未畫錯縫),
@@ -541,7 +550,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   };
 
-  const validRoofs = ['gable', 'aframe', 'steep', 'shed', 'flat', 'pyramid'];
+  const validRoofs = ['gable', 'aframe', 'igloo', 'step_pyramid', 'lighthouse', 'pagoda', 'castle', 'church', 'geodesic', 'steep', 'shed', 'flat'];
 
   return {
     title: String(parsed.title || 'AI 辨識薑餅屋').slice(0, 18),

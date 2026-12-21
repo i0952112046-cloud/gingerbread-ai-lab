@@ -64,15 +64,36 @@ export function analyzeSeismicStructure(design, layout) {
   if (rf.shearWall) sSym = clamp(sSym + 28, 0, 100);
   if (rf.buttresses) sSym = clamp(sSym + 12, 0, 100);
 
-  // 6. 學生自製屋頂負重與側向支撐（A字形三角屋具天然三角桁架低重心優勢，抗傾倒佳！）
+  // 6. 學生自製屋頂負重與結構造型特性評估（涵蓋 12 大建築原型真實力學差異！）
+  const shape = layout.shape || design.roofType || 'gable';
   let sRoof = roofWeight === 'light' ? 92 : (roofWeight === 'heavy' ? 50 : 72);
-  if (design.roofType === 'aframe') {
-    sAspect = clamp(sAspect + 14, 0, 100);
-    sCog = clamp(sCog + 12, 0, 100);
-    sRoof += 8;
-  } else if (design.roofType === 'steep') {
+  if (shape === 'aframe' || shape === 'igloo' || shape === 'step_pyramid') {
+    // 三角桁架、拱殼圓頂與寬底階梯金字塔具極佳天然低重心與抗傾倒優勢！
+    sAspect = clamp(sAspect + 16, 0, 100);
+    sCog = clamp(sCog + 14, 0, 100);
+    sRoof += 10;
+  } else if (shape === 'geodesic') {
+    // 球體窄底座：重心偏高、支撐底面積窄，極易左右滾動傾倒！
+    sAspect = clamp(sAspect - 22, 18, 100);
+    sCog = clamp(sCog - 16, 20, 100);
+  } else if (shape === 'lighthouse') {
+    // 圓柱高塔＋頂部重燈室：高寬比大、易觸發低頻共振！
+    sAspect = clamp(sAspect - 14, 18, 100);
+    sRoof -= 8;
+  } else if (shape === 'pagoda') {
+    // 雙層大飛簷重屋頂：頭重腳輕、屋頂交接剪力大
     sRoof -= 12;
-  } else if (design.roofType === 'flat') {
+    sCog = clamp(sCog - 8, 22, 100);
+  } else if (shape === 'church') {
+    // 前高鐘樓＋後矮主殿：前後剛性不均引發鞭梢效應
+    sSym = clamp(sSym - 16, 24, 100);
+    sRoof -= 8;
+  } else if (shape === 'castle') {
+    // 多塔分離量體：角樓與主殿連接縫在振動下易不同步撕裂
+    sBond = clamp(sBond - 8, 20, 100);
+  } else if (shape === 'steep') {
+    sRoof -= 12;
+  } else if (shape === 'flat') {
     sRoof += 6;
   }
   if (rf.shearWall) sRoof = clamp(sRoof + 12, 0, 100);
@@ -142,6 +163,34 @@ export function analyzeSeismicStructure(design, layout) {
           wallHeight: Math.min(d.wallHeight, maxWallH)
         };
       }
+    });
+  }
+
+  if (shape === 'geodesic' && !rf.basePlinth) {
+    weakPoints.push({
+      id: 'fix_geodesic_base',
+      severity: 'high',
+      zone: 'base_corners',
+      zoneLabel: '球體窄底座支撐面',
+      title: '多面體球屋底座過窄（頭重腳輕、極易滾動傾倒）',
+      diagnosis: '球形主體中段膨脹寬大但底部僅靠小底座支撐，在 ZH-VB60S 振動下傾倒力矩極大，底部糖霜極易剝離！',
+      suggestion: '務必加築「擴大基礎底座圈」與前後向扶壁，大幅加寬接觸底板的支撐半徑！',
+      actionLabel: '擴大底座防傾倒',
+      patch: (d) => ({ ...d, reinforcements: { ...d.reinforcements, basePlinth: true, buttresses: true } })
+    });
+  }
+
+  if (shape === 'church' && !rf.shearWall) {
+    weakPoints.push({
+      id: 'fix_church_whip',
+      severity: 'high',
+      zone: 'upper_tower',
+      zoneLabel: '高聳鐘樓與主殿交接處',
+      title: '鐘樓高塔「鞭梢效應」與前後不均勻振動',
+      diagnosis: '前方鐘樓遠高於後方主殿，地震與掃頻時高塔會像鞭子末端大幅甩動，撕裂與主殿交接的糖霜接縫。',
+      suggestion: '在主殿內部加築「橫向剪力牆」與交丁錯縫，並輕量化鐘樓頂部裝飾。',
+      actionLabel: '補強鐘樓抗剪結構',
+      patch: (d) => ({ ...d, bondType: 'running', roofWeight: 'light', reinforcements: { ...d.reinforcements, shearWall: true } })
     });
   }
 

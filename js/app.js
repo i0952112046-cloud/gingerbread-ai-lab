@@ -226,17 +226,27 @@ function syncPart1UI() {
   $('valOpening').textContent = `${design.openingRatio}%`;
 
   $('selectRoofType').value = design.roofType;
-  const roofBadge = $('roofAiBadge');
-  if (roofBadge) {
-    const aiLabel = ROOF_TYPE_META[state.aiDetectedRoofType]?.short || state.aiDetectedRoofType;
-    if (state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType) {
-      roofBadge.textContent = `✏️ 手動選擇（原AI：${aiLabel}）`;
-      roofBadge.style.color = 'var(--bp-blue)';
-    } else {
-      roofBadge.textContent = `🤖 AI 自動判別：${aiLabel}`;
-      roofBadge.style.color = 'var(--safe)';
+  const aiLabel = ROOF_TYPE_META[state.aiDetectedRoofType]?.short || state.aiDetectedRoofType;
+  const badgeText = (state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType)
+    ? `✏️ 手動選擇（原AI：${aiLabel}）`
+    : `🤖 AI 自動判別：${aiLabel}`;
+  const badgeColor = (state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType)
+    ? 'var(--bp-blue)'
+    : 'var(--safe)';
+
+  for (const id of ['roofAiBadge', 'roofAiBadgeTop']) {
+    const el = $(id);
+    if (el) {
+      el.textContent = badgeText;
+      el.style.color = badgeColor;
     }
   }
+
+  document.querySelectorAll('.arch-card').forEach((card) => {
+    const k = card.dataset.arch;
+    card.classList.toggle('active', k === design.roofType);
+    card.classList.toggle('ai-picked', k === state.aiDetectedRoofType);
+  });
   $('selectBondType').value = design.bondType;
   $('selectRoofWeight').value = design.roofWeight || 'medium';
   $('selectSymmetry').value = design.symmetry;
@@ -811,6 +821,31 @@ function bindEvents() {
   $('reanalyzeBtn').addEventListener('click', () => {
     if (state.uploadedDataUrl) processImageDataUrl(state.uploadedDataUrl);
   });
+
+  // 12 大建築造型原型快選盤
+  const archGrid = $('archPickerGrid');
+  if (archGrid) {
+    archGrid.innerHTML = '';
+    for (const [key, meta] of Object.entries(ROOF_TYPE_META)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'arch-card';
+      btn.dataset.arch = key;
+      btn.title = meta.desc;
+      btn.innerHTML = `
+        <span class="ai-pick-dot">AI</span>
+        <span class="arch-icon">${meta.icon}</span>
+        <span class="arch-name">${meta.short}</span>
+      `;
+      btn.addEventListener('click', () => {
+        state.design.roofType = key;
+        state.roofManuallyChanged = (key !== state.aiDetectedRoofType);
+        recomputeAndRender({ resetCamera: true });
+        showToast(`已切換 3D 建築造型為「${meta.icon} ${meta.short}」並重新計算磚塊！`);
+      });
+      archGrid.appendChild(btn);
+    }
+  }
 
   // 課堂範例
   const sampleGrid = $('sampleGrid');
