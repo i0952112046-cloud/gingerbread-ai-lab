@@ -1,11 +1,18 @@
 // ==========================================================================
-// 三分力學七分甜 — Netlify Functions + Netlify Blobs 雲端即時同步後端 API
-// 讓全班學生手機提交的成品、合照與認證報告即時匯入老師後台管理系統！
+// 三分力學七分甜 — Netlify Functions + Netlify Blobs + 雲端多模態 AI 後端 API
+// 1. 全班學生手機提交成品、合照與認證報告即時匯入老師後台管理系統
+// 2. 全班免 API Key 雲端多模態 AI（Gemini Vision）任意造型 3D 多量體藍圖拆解！
 // ==========================================================================
 
 import { getStore } from '@netlify/blobs';
+import { GoogleGenAI } from '@google/genai';
+import {
+  buildMultimodalBlueprintPrompt,
+  parseAndNormalizeAiResponse
+} from '../../js/blueprintSchema.js';
 
 const DEFAULT_ADMIN_PASSWORD = 'teacher888';
+const DEFAULT_AI_MODEL = 'gemini-2.5-flash';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
 const DEFAULT_COURSE_CONFIG = {
@@ -61,6 +68,36 @@ function sanitizeId(raw) {
   return SAFE_ID_RE.test(s) ? s : null;
 }
 
+function getEnvVar(name) {
+  const fromNetlify = typeof Netlify !== 'undefined' ? Netlify.env?.get(name) : '';
+  if (fromNetlify) return fromNetlify;
+  if (typeof process !== 'undefined' && process.env?.[name]) return process.env[name];
+  return '';
+}
+
+async function resolveCloudAiStatus(store) {
+  const savedAi = (await store.get('cfg/ai-key', { type: 'json' })) || {};
+  const teacherKey = typeof savedAi.apiKey === 'string' ? savedAi.apiKey.trim() : '';
+  const model = typeof savedAi.model === 'string' && savedAi.model.trim()
+    ? savedAi.model.trim()
+    : DEFAULT_AI_MODEL;
+  const hasGateway = Boolean(getEnvVar('GEMINI_API_KEY'));
+  const hasTeacherKey = Boolean(teacherKey);
+  const aiSource = hasTeacherKey ? 'teacher_cloud_key' : (hasGateway ? 'netlify_ai_gateway' : 'none');
+  const keyHint = hasTeacherKey
+    ? `${teacherKey.slice(0, 6)}••••${teacherKey.slice(-4)}`
+    : '';
+  return {
+    aiCloudReady: hasTeacherKey || hasGateway,
+    hasTeacherKey,
+    hasGateway,
+    aiSource,
+    model,
+    teacherKey,
+    keyHint
+  };
+}
+
 export default async (req, context) => {
   try {
     const store = openClassStore(context);
@@ -69,10 +106,144 @@ export default async (req, context) => {
     const method = req.method.toUpperCase();
 
     // ------------------------------------------------------------------
-    // 1. 雲端健康檢查 (GET /api/health)
+    // 1. 雲端健康檢查 (GET /api/health — 同步回報雲端多模態 AI 就緒狀態)
     // ------------------------------------------------------------------
     if (pathname === '/api/health' && method === 'GET') {
-      return jsonResp({ ok: true, cloud: true, ts: Date.now() });
+      const ai = await resolveCloudAiStatus(store);
+      return jsonResp({
+        ok: true,
+        cloud: true,
+        aiCloudReady: ai.aiCloudReady,
+        aiSource: ai.aiSource,
+        aiModel: ai.model,
+        ts: Date.now()
+      });
+    }
+
+    // ------------------------------------------------------------------
+    // 1B. 老師後台雲端共用 AI 設定 (GET / PUT /api/admin/ai-config — 限老師)
+    // ------------------------------------------------------------------
+    if (pathname === '/api/admin/ai-config') {
+      const authErr = await requireTeacherAuth(req, store);
+      if (authErr) return authErr;
+
+      if (method === 'GET') {
+        const ai = await resolveCloudAiStatus(store);
+        return jsonResp({
+          ok: true,
+          aiCloudReady: ai.aiCloudReady,
+          hasTeacherKey: ai.hasTeacherKey,
+          hasGateway: ai.hasGateway,
+          aiSource: ai.aiSource,
+          keyHint: ai.keyHint,
+          model: ai.model
+        });
+      }
+
+      if (method === 'PUT') {
+        const body = await req.json();
+        const prev = (await store.get('cfg/ai-key', { type: 'json' })) || {};
+        const nextModel = String(body.model || prev.model || DEFAULT_AI_MODEL).trim().slice(0, 60);
+        let nextKey = prev.apiKey || '';
+        if (body.clearKey === true) {
+          nextKey = '';
+        } else if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+          nextKey = body.apiKey.trim().slice(0, 200);
+        }
+        await store.setJSON('cfg/ai-key', {
+          apiKey: nextKey,
+          model: nextModel,
+          updatedAt: Date.now()
+        });
+        const ai = await resolveCloudAiStatus(store);
+        return jsonResp({
+          ok: true,
+          aiCloudReady: ai.aiCloudReady,
+          hasTeacherKey: ai.hasTeacherKey,
+          hasGateway: ai.hasGateway,
+          aiSource: ai.aiSource,
+          keyHint: ai.keyHint,
+          model: ai.model
+        });
+      }
+
+      return jsonResp({ ok: false, error: 'Method not allowed' }, 405);
+    }
+
+    // ------------------------------------------------------------------
+    // 1C. 全班免 API Key 雲端多模態 AI 藍圖拆解 (POST /api/analyze-image)
+    //     支援老師雲端金鑰與 Netlify AI Gateway 零設定自動連線！
+    // ------------------------------------------------------------------
+    if (pathname === '/api/analyze-image' && method === 'POST') {
+      const aiStatus = await resolveCloudAiStatus(store);
+      if (!aiStatus.aiCloudReady) {
+        return jsonResp({
+          ok: false,
+          error: '雲端多模態 AI 尚未啟用（老師可至後台填入共用 Gemini Key 或開啟 Netlify AI Gateway）'
+        }, 503);
+      }
+
+      const body = await req.json();
+      const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : '';
+      const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match || dataUrl.length > 3_200_000) {
+        return jsonResp({ ok: false, error: '請上傳有效的圖片檔案（建議 ≤ 2 MB）' }, 400);
+      }
+
+      const mimeType = match[1];
+      const base64Data = match[2];
+      const prompt = buildMultimodalBlueprintPrompt();
+
+      const client = aiStatus.hasTeacherKey
+        ? new GoogleGenAI({
+            apiKey: aiStatus.teacherKey,
+            httpOptions: { baseUrl: 'https://generativelanguage.googleapis.com' }
+          })
+        : new GoogleGenAI({});
+
+      const modelCandidates = [aiStatus.model, 'gemini-2.5-flash', 'gemini-2.0-flash']
+        .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+
+      let lastErr = null;
+      for (const tryModel of modelCandidates) {
+        try {
+          const response = await client.models.generateContent({
+            model: tryModel,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType, data: base64Data } }
+                ]
+              }
+            ],
+            config: {
+              temperature: 0.3,
+              responseMimeType: 'application/json'
+            }
+          });
+
+          const rawText = response?.text || response?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          if (!rawText) throw new Error('AI 回傳空白內容');
+
+          const parsed = parseAndNormalizeAiResponse(rawText);
+          return jsonResp({
+            ok: true,
+            source: aiStatus.aiSource,
+            model: tryModel,
+            parsed
+          });
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[api.mjs] Model ${tryModel} failed:`, err?.message || err);
+        }
+      }
+
+      return jsonResp({
+        ok: false,
+        error: `雲端多模態 AI 呼叫失敗：${lastErr?.message || '未知錯誤'}`
+      }, 502);
     }
 
     // ------------------------------------------------------------------
@@ -293,6 +464,8 @@ export default async (req, context) => {
 export const config = {
   path: [
     '/api/health',
+    '/api/analyze-image',
+    '/api/admin/ai-config',
     '/api/config',
     '/api/admin/auth',
     '/api/submissions',

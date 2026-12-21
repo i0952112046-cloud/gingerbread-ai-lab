@@ -18,6 +18,9 @@ import { generateGroupReportDataUrl } from './reportCard.js';
 import {
   initCloudConnection,
   isCloudEnabled,
+  getCloudAiStatus,
+  fetchAdminAiConfig,
+  saveAdminAiConfig,
   verifyAdminPassword,
   clearActiveAdminSession,
   updateAdminPassword,
@@ -83,6 +86,7 @@ const state = {
   groupPhotoDataUrl: null,
   aiDetectedRoofType: 'gable',
   roofManuallyChanged: false,
+  savedAiCustomBlueprint: null,
   lastUploadedImg: null,
   lastBoxInfo: { minX: 0.16, maxX: 0.84, minY: 0.14, maxY: 0.88 },
   lastTestResult: null,
@@ -226,13 +230,19 @@ function syncPart1UI() {
   $('valOpening').textContent = `${design.openingRatio}%`;
 
   $('selectRoofType').value = design.roofType;
+  const activeBp = design.customBlueprint;
+  const savedBp = state.savedAiCustomBlueprint;
   const aiLabel = ROOF_TYPE_META[state.aiDetectedRoofType]?.short || state.aiDetectedRoofType;
-  const badgeText = (state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType)
-    ? `✏️ 手動選擇（原AI：${aiLabel}）`
-    : `🤖 AI 自動判別：${aiLabel}`;
-  const badgeColor = (state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType)
-    ? 'var(--bp-blue)'
-    : 'var(--safe)';
+  const badgeText = activeBp?.volumes?.length
+    ? `✨ AI 多量體 3D 重建（${activeBp.volumes.length} 件）`
+    : ((state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType)
+      ? `✏️ 手動選擇（原AI：${aiLabel}）`
+      : `🤖 AI 自動判別：${aiLabel}`);
+  const badgeColor = activeBp?.volumes?.length
+    ? '#0369A1'
+    : ((state.roofManuallyChanged && design.roofType !== state.aiDetectedRoofType)
+      ? 'var(--bp-blue)'
+      : 'var(--safe)');
 
   for (const id of ['roofAiBadge', 'roofAiBadgeTop']) {
     const el = $(id);
@@ -242,9 +252,30 @@ function syncPart1UI() {
     }
   }
 
+  const bpBanner = $('customBlueprintBanner');
+  if (bpBanner) {
+    if (activeBp?.volumes?.length) {
+      bpBanner.style.display = 'block';
+      $('customBpTitle').textContent = `✨ AI 自由多量體 3D 重建啟用中（共 ${activeBp.volumes.length} 個 3×1.5×1 cm 結構量體）`;
+      $('customBpSummary').textContent = activeBp.summary || '已依原圖自動拆解建築主體、屋頂配色與開窗位置；下方滑桿可即時等比微調！';
+      $('customBpParts').innerHTML = activeBp.volumes
+        .map((v) => `<span class="pill-tag" style="background:#fff; color:#1E4D7B; border:1px solid #BAE6FD; font-size:0.72rem;">🧱 ${v.label}</span>`)
+        .join('');
+      $('toggleCustomBpBtn').style.display = 'none';
+    } else if (savedBp?.volumes?.length) {
+      bpBanner.style.display = 'block';
+      $('customBpTitle').textContent = '🏛️ 目前顯示標準建築原型（已保留 AI 多量體重建資料）';
+      $('customBpSummary').textContent = `原 AI 拆解：${savedBp.summary || ''}（隨時可一鍵切回）`;
+      $('customBpParts').innerHTML = '';
+      $('toggleCustomBpBtn').style.display = 'inline-flex';
+    } else {
+      bpBanner.style.display = 'none';
+    }
+  }
+
   document.querySelectorAll('.arch-card').forEach((card) => {
     const k = card.dataset.arch;
-    card.classList.toggle('active', k === design.roofType);
+    card.classList.toggle('active', !activeBp && k === design.roofType);
     card.classList.toggle('ai-picked', k === state.aiDetectedRoofType);
   });
   $('selectBondType').value = design.bondType;
@@ -447,6 +478,8 @@ async function processImageDataUrl(dataUrl, presetOverride = null) {
       state.lastUploadedImg = img;
       state.lastBoxInfo = { minX: 0.21, maxX: 0.79, minY: 0.14, maxY: 0.87 };
       state.design = structuredClone(presetOverride.design);
+      state.design.customBlueprint = null;
+      state.savedAiCustomBlueprint = null;
       state.aiDetectedRoofType = state.design.roofType;
       state.roofManuallyChanged = false;
       $('visionBadge').textContent = `課堂範例｜${presetOverride.name}`;
@@ -460,22 +493,34 @@ async function processImageDataUrl(dataUrl, presetOverride = null) {
     state.lastUploadedImg = result.img;
     state.lastBoxInfo = result.boxInfo;
     state.design = structuredClone(result.design);
+    state.savedAiCustomBlueprint = result.design.customBlueprint
+      ? structuredClone(result.design.customBlueprint)
+      : null;
     state.aiDetectedRoofType = result.detectedRoofType || state.design.roofType;
     state.roofManuallyChanged = false;
 
     const detectedRoofName = ROOF_TYPE_META[state.aiDetectedRoofType]?.short || state.aiDetectedRoofType;
-    if (result.modeUsed === 'gemini') {
-      $('visionBadge').textContent = `✨ Gemini AI 判別：${detectedRoofName}`;
+    const volCount = state.design.customBlueprint?.volumes?.length || 0;
+    if (result.modeUsed === 'cloud_ai') {
+      $('visionBadge').textContent = volCount
+        ? `✨ 雲端 AI 自由重建：${volCount} 個 3D 量體`
+        : `✨ 雲端多模態 AI：${detectedRoofName}`;
+    } else if (result.modeUsed === 'gemini') {
+      $('visionBadge').textContent = volCount
+        ? `✨ Gemini AI 自由重建：${volCount} 個 3D 量體`
+        : `✨ Gemini AI 判別：${detectedRoofName}`;
     } else if (result.modeUsed === 'local_fallback') {
-      $('visionBadge').textContent = `智慧辨識：${detectedRoofName}（API備援）`;
-      showToast('Gemini API 呼叫失敗，已自動改用內建引擎完成辨識！', 3800);
+      $('visionBadge').textContent = `智慧辨識：${detectedRoofName}（離線備援）`;
+      showToast('雲端 AI 暫時無回應，已自動改用內建引擎完成辨識！', 3800);
     } else {
-      $('visionBadge').textContent = `✓ AI 自動判別屋頂：${detectedRoofName}`;
+      $('visionBadge').textContent = `✓ AI 自動判別造型：${detectedRoofName}`;
     }
 
     $('aiInsightText').textContent = result.aiNote;
     recomputeAndRender({ resetBaseline: true, resetCamera: true });
-    showToast(`AI 已判別屋頂為「${detectedRoofName}」並自動選取！預估需 ${state.layout.counts.withBuffer} 塊磚`);
+    showToast(volCount
+      ? `✨ AI 已拆解出 ${volCount} 個 3D 結構量體並精算出 ${state.layout.counts.withBuffer} 塊磚！`
+      : `AI 已判別造型為「${detectedRoofName}」並自動選取！預估需 ${state.layout.counts.withBuffer} 塊磚`);
   } catch (err) {
     console.error(err);
     $('visionBadge').textContent = '辨識發生錯誤';
@@ -758,10 +803,14 @@ function runVibrationTest(isSecondarySweepOrRamp = false) {
 // ==========================================================================
 function refreshAiBadge() {
   const { apiKey, model } = getAiSettings();
+  const cloudAi = getCloudAiStatus();
   const btn = $('openAiSettingsBtn');
   if (apiKey) {
     btn.classList.add('connected');
-    $('aiModeLabel').textContent = `Gemini AI (${model.replace('gemini-', '')})`;
+    $('aiModeLabel').textContent = `個人 Gemini (${model.replace('gemini-', '')})`;
+  } else if (cloudAi.ready) {
+    btn.classList.add('connected');
+    $('aiModeLabel').textContent = '☁️ 雲端多模態 AI（全班免 Key）';
   } else {
     btn.classList.remove('connected');
     $('aiModeLabel').textContent = '免 Key 智慧辨識｜點此連 Gemini';
@@ -839,6 +888,7 @@ function bindEvents() {
       `;
       btn.addEventListener('click', () => {
         state.design.roofType = key;
+        state.design.customBlueprint = null;
         state.roofManuallyChanged = (key !== state.aiDetectedRoofType);
         recomputeAndRender({ resetCamera: true });
         showToast(`已切換 3D 建築造型為「${meta.icon} ${meta.short}」並重新計算磚塊！`);
@@ -846,6 +896,16 @@ function bindEvents() {
       archGrid.appendChild(btn);
     }
   }
+
+  $('toggleCustomBpBtn')?.addEventListener('click', () => {
+    if (!state.savedAiCustomBlueprint) return;
+    state.design.customBlueprint = structuredClone(state.savedAiCustomBlueprint);
+    state.design.width = state.savedAiCustomBlueprint.baseW || state.design.width;
+    state.design.depth = state.savedAiCustomBlueprint.baseD || state.design.depth;
+    state.design.wallHeight = state.savedAiCustomBlueprint.baseH || state.design.wallHeight;
+    recomputeAndRender({ resetCamera: true });
+    showToast('✨ 已切回 AI 自由多量體 3D 重建模型！');
+  });
 
   // 課堂範例
   const sampleGrid = $('sampleGrid');
@@ -896,6 +956,7 @@ function bindEvents() {
   };
   $('selectRoofType').addEventListener('change', (e) => {
     state.design.roofType = e.target.value;
+    state.design.customBlueprint = null;
     state.roofManuallyChanged = (e.target.value !== state.aiDetectedRoofType);
     recomputeAndRender();
     const label = ROOF_TYPE_META[e.target.value]?.short || e.target.value;
@@ -1278,6 +1339,32 @@ function bindEvents() {
       $('cfgRequireStudent').checked = cfg.requireStudentInfo;
       $('cfgWebhookUrl').value = cfg.webhookUrl;
       $('gasCodeSnippet').textContent = GOOGLE_SHEET_SCRIPT_SAMPLE;
+
+      // 同步讀取雲端共用多模態 AI 引擎狀態
+      const aiCfg = await fetchAdminAiConfig();
+      const aiBadge = $('adminAiStatusBadge');
+      const aiDesc = $('adminAiStatusDesc');
+      if (aiBadge && aiDesc) {
+        if (aiCfg.offline) {
+          aiBadge.className = 'pill-tag warm';
+          aiBadge.textContent = '💻 本機預覽（上線 Netlify 後自動啟用雲端 AI）';
+        } else if (aiCfg.hasTeacherKey) {
+          aiBadge.className = 'pill-tag safe';
+          aiBadge.textContent = `✓ 老師雲端金鑰已就緒 (${aiCfg.keyHint})`;
+          aiDesc.textContent = `目前全班手機皆透過老師雲端儲存的金鑰呼叫 ${aiCfg.model}（金鑰安全保存在 Netlify 伺服器端，學生端完全不可見）。`;
+        } else if (aiCfg.hasGateway) {
+          aiBadge.className = 'pill-tag safe';
+          aiBadge.textContent = `✓ Netlify AI Gateway 免設定自動就緒`;
+          aiDesc.textContent = `目前全班手機已自動接通 Netlify AI Gateway (${aiCfg.model})，老師不需填金鑰也能直接享有任意造型多量體 3D AI 拆解！`;
+        } else {
+          aiBadge.className = 'pill-tag warn';
+          aiBadge.textContent = '⚠️ 尚未設定雲端金鑰';
+          aiDesc.textContent = '請在此貼上您的 Google AI Studio 免費 Gemini API Key（或開啟 Netlify AI Gateway），設定一次後全班手機即可免 Key 使用！';
+        }
+        if (aiCfg.model && $('adminCloudGeminiModel')) {
+          $('adminCloudGeminiModel').value = aiCfg.model;
+        }
+      }
     }
   };
 
@@ -1402,6 +1489,33 @@ function bindEvents() {
     showToast('💾 課程規範已同步儲存並立即套用！');
   });
 
+  $('saveCloudAiBtn')?.addEventListener('click', async () => {
+    const keyVal = $('adminCloudGeminiKey').value.trim();
+    const modelVal = $('adminCloudGeminiModel').value;
+    const res = await saveAdminAiConfig({ apiKey: keyVal, model: modelVal, clearKey: false });
+    if (!res.ok) {
+      showToast(`❌ ${res.error || '儲存失敗'}`, 3600);
+      return;
+    }
+    $('adminCloudGeminiKey').value = '';
+    refreshAiBadge();
+    await renderAdminDashboard();
+    showToast('🤖 全班雲端多模態 AI 設定已更新！學生手機即刻免 Key 生效！', 3600);
+  });
+
+  $('clearCloudAiKeyBtn')?.addEventListener('click', async () => {
+    const modelVal = $('adminCloudGeminiModel').value;
+    const res = await saveAdminAiConfig({ model: modelVal, clearKey: true });
+    if (!res.ok) {
+      showToast(`❌ ${res.error || '清除失敗'}`, 3600);
+      return;
+    }
+    $('adminCloudGeminiKey').value = '';
+    refreshAiBadge();
+    await renderAdminDashboard();
+    showToast('↺ 已清除老師自訂金鑰（將自動改用 Netlify AI Gateway）');
+  });
+
   $('copyStudentShareUrlBtn').addEventListener('click', async () => {
     const webhook = $('cfgWebhookUrl').value.trim();
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -1475,8 +1589,9 @@ async function bootstrap() {
   const dataUrl = renderSampleSketchToCanvas(firstPreset.id, tempCanvas);
   processImageDataUrl(dataUrl, firstPreset);
 
-  // 背景偵測並同步 Netlify 雲端設定（若老師在雲端調整過規範，自動更新畫面）
+  // 背景偵測並同步 Netlify 雲端設定與多模態 AI 狀態
   const hasCloud = await initCloudConnection();
+  refreshAiBadge();
   if (hasCloud) {
     recomputeAndRender();
   }

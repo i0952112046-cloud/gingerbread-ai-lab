@@ -446,6 +446,226 @@ export class Gingerbread3DEngine {
     const blueTileMat = new THREE.MeshStandardMaterial({ color: 0x1b4e89, roughness: 0.48, metalness: 0.12 });
     const glowMat = new THREE.MeshStandardMaterial({ color: 0xffe999, emissive: 0xffb830, emissiveIntensity: 0.85, roughness: 0.2 });
 
+    // ---------------------------------------------------------------------
+    // 路線一核心：通用 AI 多量體 3D 屋頂、飛簷、尖塔、拱橋與糖霜裝飾生成器
+    // ---------------------------------------------------------------------
+    if (meta.isCustomBlueprint && Array.isArray(meta.customVolumes)) {
+      for (const v of meta.customVolumes) {
+        const vMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(v.roofColor || '#C97B42'),
+          roughness: 0.58,
+          metalness: v.roofColor === '#F4C44E' ? 0.42 : 0.08
+        });
+        const topY = v.y + v.h;
+        const rH = Math.max(0.6, v.roofHeight || 2.8);
+
+        // 特殊量體本體裝飾（拱橋拱頂／多面體稜線／金字塔每層白色糖霜框線）
+        if (v.kind === 'arch_bridge') {
+          const archR = v.w * 0.54;
+          const arch = new THREE.Mesh(new THREE.CylinderGeometry(archR, archR, v.d + 0.3, 16, 1, false, 0, Math.PI), vMat);
+          arch.rotation.z = Math.PI / 2;
+          arch.rotation.y = Math.PI / 2;
+          arch.position.set(v.x, topY - 0.15, v.z);
+          arch.castShadow = true;
+          this.slabGroup.add(arch);
+          const archSnow = new THREE.Mesh(new THREE.CylinderGeometry(archR + 0.13, archR + 0.13, v.d + 0.36, 16, 1, false, 0.25, Math.PI - 0.5), frostMat);
+          archSnow.rotation.z = Math.PI / 2;
+          archSnow.rotation.y = Math.PI / 2;
+          archSnow.position.copy(arch.position);
+          this.slabGroup.add(archSnow);
+          continue;
+        }
+        if (v.kind === 'sphere') {
+          const midY = v.y + v.h * 0.5;
+          for (let i = 0; i < 4; i++) {
+            const hoop = new THREE.Mesh(new THREE.TorusGeometry(v.rBottom * 0.99, 0.12, 6, 12), frostMat);
+            hoop.rotation.y = (i / 4) * Math.PI;
+            hoop.position.set(v.x, midY, v.z);
+            this.slabGroup.add(hoop);
+          }
+          const crown = new THREE.Mesh(new THREE.CylinderGeometry(v.rBottom * 0.34, v.rBottom * 0.4, 0.4, 8), frostMat);
+          crown.position.set(v.x, topY + 0.15, v.z);
+          this.slabGroup.add(crown);
+          continue;
+        }
+        if (v.kind === 'step_pyramid' && Array.isArray(v.tiers)) {
+          for (const tier of v.tiers) {
+            const ledge = new THREE.Mesh(new THREE.BoxGeometry(tier.tw + 0.22, 0.16, tier.td + 0.22), frostMat);
+            ledge.position.set(v.x, tier.y1 + 0.05, v.z);
+            this.slabGroup.add(ledge);
+          }
+        }
+        if (v.kind === 'dome') {
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(Math.max(1.2, v.rBottom * 0.34), 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), frostMat);
+          cap.position.set(v.x, topY - 0.2, v.z);
+          this.slabGroup.add(cap);
+          if (v.roof === 'none' || v.roof === 'dome') continue;
+        }
+
+        // 依該量體的 roof 型式繪製精準 3D 屋頂！
+        if (v.roof === 'none') continue;
+
+        if (v.roof === 'flat') {
+          const slab = new THREE.Mesh(new THREE.BoxGeometry(v.w + 0.45, 0.55, v.d + 0.45), vMat);
+          slab.position.set(v.x, topY + 0.27, v.z);
+          slab.castShadow = true;
+          this.slabGroup.add(slab);
+          const snow = new THREE.Mesh(new THREE.BoxGeometry(v.w + 0.52, 0.16, v.d + 0.52), frostMat);
+          snow.position.set(v.x, topY + 0.60, v.z);
+          this.slabGroup.add(snow);
+        } else if (v.roof === 'gable' || v.roof === 'steep') {
+          const halfSpan = v.w / 2 + 0.38;
+          const slopeLen = Math.hypot(halfSpan, rH) + 0.28;
+          const angle = Math.atan2(rH, halfSpan);
+          for (const dir of [-1, 1]) {
+            const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.45, v.d + 0.72), vMat);
+            panel.position.set(v.x + dir * (halfSpan / 2), topY + rH / 2 + 0.16, v.z);
+            panel.rotation.z = dir * (-angle);
+            panel.castShadow = true;
+            this.slabGroup.add(panel);
+            const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.14, v.d + 0.78), frostMat);
+            frost.position.set(v.x + dir * (halfSpan / 2) + dir * 0.06, topY + rH / 2 + 0.44, v.z);
+            frost.rotation.z = dir * (-angle);
+            this.slabGroup.add(frost);
+          }
+          const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, v.d + 0.85, 8), frostMat);
+          ridge.rotation.x = Math.PI / 2;
+          ridge.position.set(v.x, topY + rH + 0.45, v.z);
+          this.slabGroup.add(ridge);
+        } else if (v.roof === 'aframe') {
+          const fullH = v.h + rH;
+          const topHalfW = 0.75;
+          const botHalfW = v.w / 2 + 0.4;
+          const dx = Math.max(0.5, botHalfW - topHalfW);
+          const slopeLen = Math.hypot(dx, fullH) + 0.35;
+          const angle = Math.atan2(fullH, dx);
+          for (const dir of [-1, 1]) {
+            const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.48, v.d + 0.8), vMat);
+            panel.position.set(v.x + dir * ((botHalfW + topHalfW) / 2), v.y + fullH / 2 + 0.1, v.z);
+            panel.rotation.z = dir * (-angle);
+            panel.castShadow = true;
+            this.slabGroup.add(panel);
+            const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.14, v.d + 0.88), frostMat);
+            frost.position.set(v.x + dir * ((botHalfW + topHalfW) / 2) + dir * 0.2, v.y + fullH / 2 + 0.2, v.z);
+            frost.rotation.z = dir * (-angle);
+            this.slabGroup.add(frost);
+          }
+        } else if (v.roof === 'shed') {
+          const fullSpan = v.w + 0.7;
+          const slopeLen = Math.hypot(fullSpan, rH) + 0.2;
+          const angle = Math.atan2(rH, fullSpan);
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.46, v.d + 0.7), vMat);
+          panel.position.set(v.x, topY + rH / 2 + 0.25, v.z);
+          panel.rotation.z = -angle;
+          panel.castShadow = true;
+          this.slabGroup.add(panel);
+          const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.14, v.d + 0.76), frostMat);
+          frost.position.set(v.x + 0.04, topY + rH / 2 + 0.52, v.z);
+          frost.rotation.z = -angle;
+          this.slabGroup.add(frost);
+        } else if (v.roof === 'cone') {
+          const baseR = (v.kind === 'cylinder' ? v.rTop : Math.max(v.w, v.d) * 0.52) + 0.24;
+          const collar = new THREE.Mesh(new THREE.CylinderGeometry(baseR + 0.16, baseR + 0.08, 0.4, 14), frostMat);
+          collar.position.set(v.x, topY + 0.18, v.z);
+          this.slabGroup.add(collar);
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(baseR, rH, 16), vMat);
+          spire.position.set(v.x, topY + 0.35 + rH / 2, v.z);
+          spire.castShadow = true;
+          this.slabGroup.add(spire);
+          const tip = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), frostMat);
+          tip.position.set(v.x, topY + 0.35 + rH + 0.15, v.z);
+          this.slabGroup.add(tip);
+        } else if (v.roof === 'pyramid') {
+          const topTier = v.tiers?.[v.tiers.length - 1];
+          const rw = topTier ? topTier.tw : v.w;
+          const rd = topTier ? topTier.td : v.d;
+          const topR = Math.hypot(rw, rd) * 0.52;
+          const apex = new THREE.Mesh(new THREE.ConeGeometry(topR, rH + 0.3, 4), vMat);
+          apex.rotation.y = Math.PI / 4;
+          apex.position.set(v.x, topY + rH / 2, v.z);
+          apex.castShadow = true;
+          this.slabGroup.add(apex);
+        } else if (v.roof === 'dome') {
+          const domeR = (v.kind === 'cylinder' ? v.rTop : Math.min(v.w, v.d) * 0.5) + 0.12;
+          const domeMesh = new THREE.Mesh(new THREE.SphereGeometry(domeR, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), vMat);
+          domeMesh.scale.y = Math.max(0.65, rH / Math.max(1, domeR));
+          domeMesh.position.set(v.x, topY, v.z);
+          domeMesh.castShadow = true;
+          this.slabGroup.add(domeMesh);
+        } else if (v.roof === 'lantern') {
+          const rTop = v.kind === 'cylinder' ? v.rTop : Math.min(v.w, v.d) * 0.45;
+          const deckR = rTop + 0.95;
+          const deck = new THREE.Mesh(new THREE.CylinderGeometry(deckR, deckR * 0.94, 0.45, 20), slabMat);
+          deck.position.set(v.x, topY + 0.22, v.z);
+          this.slabGroup.add(deck);
+          const rail = new THREE.Mesh(new THREE.TorusGeometry(deckR - 0.14, 0.11, 8, 22), slabMat);
+          rail.rotation.x = Math.PI / 2;
+          rail.position.set(v.x, topY + 1.25, v.z);
+          this.slabGroup.add(rail);
+          const lanternH = Math.max(1.8, rH * 0.45);
+          const lantern = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 0.78, rTop * 0.78, lanternH, 16), glowMat);
+          lantern.position.set(v.x, topY + 0.45 + lanternH / 2, v.z);
+          this.slabGroup.add(lantern);
+          const coneH = Math.max(1.8, rH * 0.55);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(rTop * 1.22, coneH, 16), vMat);
+          cone.position.set(v.x, topY + 0.45 + lanternH + coneH / 2, v.z);
+          cone.castShadow = true;
+          this.slabGroup.add(cone);
+          const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 12), frostMat);
+          pearl.position.set(v.x, topY + 0.45 + lanternH + coneH + 0.2, v.z);
+          this.slabGroup.add(pearl);
+        } else if (v.roof === 'pagoda_tier') {
+          const r1 = Math.max(v.w, v.d) * 0.74;
+          const r2 = r1 * 0.72;
+          const h1 = rH * 0.44;
+          const h2 = rH * 0.54;
+          const eave1 = new THREE.Mesh(new THREE.ConeGeometry(r1, h1, 8), vMat);
+          eave1.rotation.y = Math.PI / 8;
+          eave1.position.set(v.x, topY + h1 * 0.5, v.z);
+          eave1.castShadow = true;
+          this.slabGroup.add(eave1);
+          const trim1 = new THREE.Mesh(new THREE.TorusGeometry(r1 * 0.94, 0.16, 6, 8), frostMat);
+          trim1.rotation.x = Math.PI / 2;
+          trim1.rotation.z = Math.PI / 8;
+          trim1.position.set(v.x, topY + 0.1, v.z);
+          this.slabGroup.add(trim1);
+          const midDrum = new THREE.Mesh(new THREE.CylinderGeometry(r2 * 0.72, r2 * 0.76, 0.8, 8), frostMat);
+          midDrum.rotation.y = Math.PI / 8;
+          midDrum.position.set(v.x, topY + h1 * 0.72, v.z);
+          this.slabGroup.add(midDrum);
+          const eave2 = new THREE.Mesh(new THREE.ConeGeometry(r2, h2, 8), vMat);
+          eave2.rotation.y = Math.PI / 8;
+          eave2.position.set(v.x, topY + h1 * 0.8 + h2 * 0.5, v.z);
+          eave2.castShadow = true;
+          this.slabGroup.add(eave2);
+          const trim2 = new THREE.Mesh(new THREE.TorusGeometry(r2 * 0.94, 0.14, 6, 8), frostMat);
+          trim2.rotation.x = Math.PI / 2;
+          trim2.rotation.z = Math.PI / 8;
+          trim2.position.set(v.x, topY + h1 * 0.82, v.z);
+          this.slabGroup.add(trim2);
+          const finial = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 14), goldMat);
+          finial.position.set(v.x, topY + h1 * 0.8 + h2 + 0.3, v.z);
+          this.slabGroup.add(finial);
+        } else if (v.roof === 'bell_spire') {
+          const bell = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.9, 12), goldMat);
+          bell.position.set(v.x, topY - 0.95, v.z);
+          this.slabGroup.add(bell);
+          const spireR = Math.hypot(v.w, v.d) * 0.56;
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(spireR, rH, 4), vMat);
+          spire.rotation.y = Math.PI / 4;
+          spire.position.set(v.x, topY + rH / 2, v.z);
+          spire.castShadow = true;
+          this.slabGroup.add(spire);
+          const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.5, 0.24), slabMat);
+          crossV.position.set(v.x, topY + rH + 0.6, v.z);
+          const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.26, 0.24), slabMat);
+          crossH.position.set(v.x, topY + rH + 0.85, v.z);
+          this.slabGroup.add(crossV, crossH);
+        }
+      }
+      return;
+    }
+
     if (shape === 'igloo') {
       // 🧊 極地冰屋：頂部雪白圓頂蓋 ＋ 前方拱形隧道屋頂
       const cap = new THREE.Mesh(new THREE.SphereGeometry(Math.max(1.5, (meta.radius || 5) * 0.34), 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), frostMat);
@@ -753,6 +973,7 @@ export class Gingerbread3DEngine {
   }
 
   _buildIcingTrim(design, layout) {
+    if (layout.shapeMeta?.isCustomBlueprint) return;
     const shape = layout.shape || design.roofType;
     // 圓形與特殊建築已於 _buildRoofSlab 加上專屬糖霜裝飾，僅為標準矩形屋型加四角糖霜線
     if (!['gable', 'steep', 'flat', 'shed', 'aframe'].includes(shape)) return;

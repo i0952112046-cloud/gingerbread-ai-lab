@@ -1,10 +1,16 @@
 // ==========================================================================
-// 三分力學七分甜 — 雙模式圖像辨識引擎
-// Mode A: 內建免 API Key 前端視覺輪廓/邊緣/對稱性分析引擎（離線可用）
-// Mode B: Google Gemini Vision API 真實多模態生成式 AI 深度圖稿識別
+// 三分力學七分甜 — 三層智慧圖像辨識與多量體 3D 藍圖拆解引擎（路線一）
+// Tier 1: 本機個人 Gemini API Key（若使用者有自填）
+// Tier 2: Netlify 雲端共用多模態 AI（全班手機免 API Key，任意造型自由拆解 3D！）
+// Tier 3: 內建免 API Key 前端電腦視覺輪廓引擎（離線保底）
 // ==========================================================================
 
 import { ROOF_TYPE_META } from './constants.js';
+import {
+  buildMultimodalBlueprintPrompt,
+  parseAndNormalizeAiResponse
+} from './blueprintSchema.js';
+import { initCloudConnection, getCloudAiStatus } from './adminPanel.js';
 
 const STORAGE_KEY_API = 'gingerbread_gemini_api_key';
 const STORAGE_KEY_MODEL = 'gingerbread_gemini_model';
@@ -184,8 +190,10 @@ export function drawDetectionOverlay(canvas, img, boxInfo, design) {
   ctx.lineTo(bx + bw / 2, by + bh + 8);
   ctx.stroke();
 
-  // 標示偵測尺寸與中文屋頂判別名稱
-  const roofLabel = ROOF_TYPE_META[design.roofType]?.short || design.roofType;
+  // 標示偵測尺寸與中文屋頂判別名稱（若是 AI 多量體重建則加註量體數！）
+  const roofLabel = design.customBlueprint?.volumes?.length
+    ? `多量體 3D (${design.customBlueprint.volumes.length}件)`
+    : (ROOF_TYPE_META[design.roofType]?.short || design.roofType);
   const tagText = `W:${design.width}cm × H:${design.wallHeight}cm｜${roofLabel}`;
   ctx.setLineDash([]);
   ctx.font = 'bold 12px "JetBrains Mono", "Noto Sans TC", sans-serif';
@@ -486,34 +494,14 @@ function analyzeImageLocally(img) {
 }
 
 /**
- * Mode B: 呼叫 Google Gemini Vision API 進行真正的多模態生成式 AI 辨識
+ * Mode B: 呼叫 Google Gemini Vision API（本機個人 API Key 直連）進行任意造型多量體 3D 藍圖拆解
  */
 async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
   const base64Data = dataUrl.split(',')[1];
   const mimeMatch = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
   const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
-  const prompt = `你是「三分力學七分甜－烘焙師的糖霜建築師的藍圖」國高中生成式AI薑餅屋跨域課程的建築結構AI助教。
-課程實體規範：
-1. 主牆、前後山形面積（三角山牆）與補強皆使用統一薑餅磚（3 × 1.5 × 1 cm）砌築並計數；屋頂大平面由學生自行手工製作，不計入磚塊數。
-2. 成品必須放進 19.5 × 19.5 × 30 cm（長×寬×高）的裝箱限界內。
-3. 為了鎖固在「經濟型機械振動測試系統 (ZH-VB60S, 15–60Hz 垂直振動)」，底板左右必須各內縮 3 cm 禁建區（不可有任何建築、屋簷或裝飾），因此建築淨寬建議 ≤ 12 cm（含屋簷總寬 ≤ 13.5 cm）、深度 ≤ 17.5 cm、總高 ≤ 30 cm。
-
-請仔細觀看學生上傳的薑餅屋手繪稿或照片，判斷其結構特徵並回傳嚴格的 JSON 格式（不要加 markdown 圍欄）：
-{
-  "title": "幫這棟作品取一個有創意的簡短中文名稱（10字內）",
-  "width": 數字(6到12之間的1.5倍數，建築正面寬度公分，最高12cm以保留左右3cm夾具淨空),
-  "depth": 數字(6到15之間的1.5倍數，建築深度公分，最高15cm),
-  "wallHeight": 整數(7到21之間，不含屋頂的牆體高度公分，確保含屋頂≤30cm),
-  "roofType": "從以下12種精準挑選最貼近圖中建築原型的代碼：gable(經典雙坡屋)、aframe(A字形落地三角屋)、igloo(極地圓頂冰屋)、step_pyramid(階梯金字塔)、lighthouse(圓柱燈塔)、pagoda(東方亭台/中正紀念堂飛簷)、castle(多塔童話城堡)、church(哥德鐘樓教堂)、geodesic(多面體球體屋)、steep(高聳尖塔斜頂)、shed(單坡斜頂)、flat(現代平屋頂)",
-  "roofReason": "用15字內簡短說明為何判別為此屋頂形式",
-  "roofWeight": "light" 或 "medium" 或 "heavy"（依屋頂造型與裝飾估計學生自製屋頂的重量感）,
-  "bondType": "running"(若有畫錯縫砌磚) 或 "stack"(若看起來直疊或未畫錯縫),
-  "openingRatio": 整數(15到55之間，估計正面門窗開孔寬度百分比),
-  "symmetry": "symmetric" 或 "asymmetric",
-  "aiNote": "用繁體中文給國高中生一段 60~100 字的具體評析：先肯定設計亮點，再指出以 3×1.5×1cm 磚塊砌牆搭配手工自製屋頂、配合 20×20×30cm 裝箱與左右 3cm 夾具區上 ZH-VB60S 振動台測試時最需注意的抗震弱點。"
-}`;
-
+  const prompt = buildMultimodalBlueprintPrompt();
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const res = await fetch(endpoint, {
@@ -529,7 +517,7 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
         }
       ],
       generationConfig: {
-        temperature: 0.35,
+        temperature: 0.3,
         responseMimeType: 'application/json'
       }
     })
@@ -542,39 +530,43 @@ async function analyzeWithGeminiAPI(dataUrl, apiKey, model) {
 
   const json = await res.json();
   const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  const cleaned = rawText.replace(/```json|```/g, '').trim();
-  const parsed = JSON.parse(cleaned);
-
-  const clampNum = (v, min, max, fallback) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
-  };
-
-  const validRoofs = ['gable', 'aframe', 'igloo', 'step_pyramid', 'lighthouse', 'pagoda', 'castle', 'church', 'geodesic', 'steep', 'shed', 'flat'];
-
-  return {
-    title: String(parsed.title || 'AI 辨識薑餅屋').slice(0, 18),
-    width: Math.round(clampNum(parsed.width, 6, 12, 12) / 1.5) * 1.5,
-    depth: Math.round(clampNum(parsed.depth, 6, 15, 15) / 1.5) * 1.5,
-    wallHeight: Math.round(clampNum(parsed.wallHeight, 6, 24, 11)),
-    roofType: validRoofs.includes(parsed.roofType) ? parsed.roofType : 'gable',
-    roofReason: String(parsed.roofReason || '依圖稿屋頂輪廓自動判別'),
-    roofWeight: ['light', 'medium', 'heavy'].includes(parsed.roofWeight) ? parsed.roofWeight : 'medium',
-    bondType: parsed.bondType === 'stack' ? 'stack' : 'running',
-    openingRatio: Math.round(clampNum(parsed.openingRatio, 10, 55, 25) / 5) * 5,
-    symmetry: parsed.symmetry === 'asymmetric' ? 'asymmetric' : 'symmetric',
-    orientation: 'auto',
-    reinforcements: {
-      buttresses: false,
-      shearWall: false,
-      basePlinth: false
-    },
-    aiNote: String(parsed.aiNote || '已完成 Gemini 多模態圖稿辨識與磚塊估算。')
-  };
+  return parseAndNormalizeAiResponse(rawText);
 }
 
 /**
- * 統一入口：載入圖片，執行本地輪廓偵測（定位畫框），若有 Gemini API Key 則進行生成式 AI 深度辨識
+ * Mode C: 呼叫 Netlify 雲端共用多模態 AI 端點 (POST /api/analyze-image)
+ * 全班學生手機免 API Key，直接享有真正的多量體 3D 創意造型辨識！
+ */
+async function analyzeWithCloudAI(dataUrl) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 38000);
+  try {
+    const res = await fetch('/api/analyze-image', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ dataUrl }),
+      signal: ctrl.signal
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ok || !json.parsed) {
+      throw new Error(json.error || `雲端 AI 回應異常 (${res.status})`);
+    }
+    return {
+      parsed: json.parsed,
+      model: json.model || 'gemini-2.5-flash',
+      aiSource: json.source || 'netlify_ai_gateway'
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 統一入口：
+ * 1. 先執行快速本地輪廓偵測（定位畫框 boxInfo + 離線保底）
+ * 2. 若有個人 API Key -> 直連 Gemini 多量體 3D 拆解
+ * 3. 否則若 Netlify 雲端多模態 AI 就緒 -> 呼叫 /api/analyze-image（全班免 Key！）
+ * 4. 否則安全降級至本機視覺引擎
  */
 export async function analyzeUploadedImage(dataUrl) {
   const img = await new Promise((resolve, reject) => {
@@ -584,34 +576,66 @@ export async function analyzeUploadedImage(dataUrl) {
     el.src = dataUrl;
   });
 
-  // 永遠先做一次快速本地輪廓偵測，取得建築邊界框 (boxInfo) 與離線保底參數
   const localResult = analyzeImageLocally(img);
   const { apiKey, model } = getAiSettings();
 
-  if (!apiKey) {
-    return { ...localResult, img, modeUsed: 'local' };
+  if (apiKey) {
+    try {
+      const geminiParsed = await analyzeWithGeminiAPI(dataUrl, apiKey, model);
+      const { aiNote, roofReason, ...designFields } = geminiParsed;
+      const volCount = designFields.customBlueprint?.volumes?.length || 0;
+      const volTag = volCount ? `・拆解 ${volCount} 個 3D 量體` : '';
+      return {
+        source: 'gemini',
+        modeUsed: 'gemini',
+        detectedRoofType: designFields.roofType,
+        roofReason,
+        img,
+        boxInfo: localResult.boxInfo,
+        design: designFields,
+        aiNote: `【Gemini ${model} 深度辨識${volTag}】${aiNote}`
+      };
+    } catch (err) {
+      console.warn('個人 Gemini API 呼叫失敗，嘗試雲端或本機備援：', err);
+      return {
+        ...localResult,
+        img,
+        modeUsed: 'local_fallback',
+        fallbackReason: err.message
+      };
+    }
   }
 
-  try {
-    const geminiParsed = await analyzeWithGeminiAPI(dataUrl, apiKey, model);
-    const { aiNote, roofReason, ...designFields } = geminiParsed;
-    return {
-      source: 'gemini',
-      modeUsed: 'gemini',
-      detectedRoofType: designFields.roofType,
-      roofReason,
-      img,
-      boxInfo: localResult.boxInfo,
-      design: designFields,
-      aiNote: `【Gemini ${model} 深度辨識】${aiNote}`
-    };
-  } catch (err) {
-    console.warn('Gemini Vision 呼叫失敗，自動切換內建引擎：', err);
-    return {
-      ...localResult,
-      img,
-      modeUsed: 'local_fallback',
-      fallbackReason: err.message
-    };
+  // 嘗試 Netlify 雲端全班共用多模態 AI（學生免 Key！）
+  await initCloudConnection();
+  const cloudAi = getCloudAiStatus();
+  if (cloudAi.ready) {
+    try {
+      const cloudRes = await analyzeWithCloudAI(dataUrl);
+      const { aiNote, roofReason, ...designFields } = cloudRes.parsed;
+      const volCount = designFields.customBlueprint?.volumes?.length || 0;
+      const volTag = volCount ? `・自由拆解 ${volCount} 個 3D 量體` : '';
+      return {
+        source: 'cloud_ai',
+        modeUsed: 'cloud_ai',
+        modelUsed: cloudRes.model,
+        detectedRoofType: designFields.roofType,
+        roofReason,
+        img,
+        boxInfo: localResult.boxInfo,
+        design: designFields,
+        aiNote: `【☁️ 雲端多模態 AI (${cloudRes.model})${volTag}】${aiNote}`
+      };
+    } catch (err) {
+      console.warn('雲端多模態 AI 呼叫失敗，自動切換內建視覺引擎：', err);
+      return {
+        ...localResult,
+        img,
+        modeUsed: 'local_fallback',
+        fallbackReason: err.message
+      };
+    }
   }
+
+  return { ...localResult, img, modeUsed: 'local' };
 }

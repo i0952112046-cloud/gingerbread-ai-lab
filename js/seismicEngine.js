@@ -64,10 +64,37 @@ export function analyzeSeismicStructure(design, layout) {
   if (rf.shearWall) sSym = clamp(sSym + 28, 0, 100);
   if (rf.buttresses) sSym = clamp(sSym + 12, 0, 100);
 
-  // 6. 學生自製屋頂負重與結構造型特性評估（涵蓋 12 大建築原型真實力學差異！）
+  // 6. 學生自製屋頂負重與結構造型特性評估（涵蓋 12 大建築原型 ＋ AI 自由多量體真實力學差異！）
   const shape = layout.shape || design.roofType || 'gable';
+  const customVols = layout.shapeMeta?.isCustomBlueprint ? (layout.shapeMeta.customVolumes || []) : null;
   let sRoof = roofWeight === 'light' ? 92 : (roofWeight === 'heavy' ? 50 : 72);
-  if (shape === 'aframe' || shape === 'igloo' || shape === 'step_pyramid') {
+  if (customVols && customVols.length > 0) {
+    // 依 AI 拆解出的真實多量體幾何分析力學弱點！
+    const hasMultiJunction = customVols.length >= 3;
+    const hasTallTower = customVols.some((v) => (v.h + (v.roofHeight || 0)) >= 14 && (v.w <= 5.5 || (v.rBottom && v.rBottom <= 2.8)));
+    const hasNarrowBaseSphere = customVols.some((v) => v.kind === 'sphere' && v.y > 0.5);
+    const hasHeavyPagoda = customVols.some((v) => v.roof === 'pagoda_tier');
+    const isStableDomeOrPyr = customVols.every((v) => ['dome', 'step_pyramid', 'aframe', 'arch_bridge'].includes(v.kind));
+
+    if (isStableDomeOrPyr) {
+      sAspect = clamp(sAspect + 14, 0, 100);
+      sCog = clamp(sCog + 12, 0, 100);
+      sRoof += 8;
+    }
+    if (hasMultiJunction) sBond = clamp(sBond - 8, 22, 100);
+    if (hasTallTower) {
+      sAspect = clamp(sAspect - 12, 20, 100);
+      sSym = clamp(sSym - 8, 26, 100);
+    }
+    if (hasNarrowBaseSphere) {
+      sAspect = clamp(sAspect - 18, 18, 100);
+      sCog = clamp(sCog - 14, 22, 100);
+    }
+    if (hasHeavyPagoda) {
+      sRoof -= 10;
+      sCog = clamp(sCog - 8, 22, 100);
+    }
+  } else if (shape === 'aframe' || shape === 'igloo' || shape === 'step_pyramid') {
     // 三角桁架、拱殼圓頂與寬底階梯金字塔具極佳天然低重心與抗傾倒優勢！
     sAspect = clamp(sAspect + 16, 0, 100);
     sCog = clamp(sCog + 14, 0, 100);
@@ -163,6 +190,20 @@ export function analyzeSeismicStructure(design, layout) {
           wallHeight: Math.min(d.wallHeight, maxWallH)
         };
       }
+    });
+  }
+
+  if (customVols && customVols.length >= 3 && !rf.shearWall) {
+    weakPoints.push({
+      id: 'fix_multivol_junction',
+      severity: 'high',
+      zone: 'wall_joints',
+      zoneLabel: '多量體接縫處',
+      title: `複合多量體結構（共 ${customVols.length} 個量體）接合縫抗剪弱點`,
+      diagnosis: '主體與附屬塔樓／翼樓或拱廊在 ZH-VB60S 高頻振動下會有不同的自然共振頻率，交接處的糖霜灰縫容易因不同步晃動而撕裂。',
+      suggestion: '加築內部剪力牆並全面採用交丁錯縫砌法，將各量體鎖結成穩固整體！',
+      actionLabel: '強化多量體整體鎖結',
+      patch: (d) => ({ ...d, bondType: 'running', reinforcements: { ...d.reinforcements, shearWall: true, basePlinth: true } })
     });
   }
 

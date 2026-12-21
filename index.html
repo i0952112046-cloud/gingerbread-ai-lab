@@ -209,6 +209,16 @@
               <div id="complianceDimsPart1" class="compliance-specs"></div>
             </div>
 
+            <!-- AI 多量體自由 3D 重建狀態條（由多模態 AI 拆解任意創意造型時自動出現！） -->
+            <div id="customBlueprintBanner" style="display:none; background:linear-gradient(135deg, #EFF8FF, #E6F4FE); border:1.5px solid #93C5FD; border-radius:12px; padding:10px 12px; margin-bottom:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong id="customBpTitle" style="font-size:0.84rem; color:#1E4D7B;">✨ AI 自由多量體 3D 重建啟用中</strong>
+                <button id="toggleCustomBpBtn" class="btn btn-blueprint btn-sm" type="button" style="display:none;">✨ 切回 AI 自由重建</button>
+              </div>
+              <div id="customBpSummary" style="font-size:0.76rem; color:#335C81; margin-top:3px;"></div>
+              <div id="customBpParts" style="display:flex; gap:5px; flex-wrap:wrap; margin-top:6px;"></div>
+            </div>
+
             <!-- 12 大建築造型原型快選盤（涵蓋亭台/教堂/城堡/冰屋/金字塔/球屋/燈塔等創意 AI 作品！） -->
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 6px; flex-wrap: wrap;">
               <span style="font-size: 0.82rem; font-weight: 800;">🏛️ 3D 建築量體原型（AI 自動判別，亦可直接點選對應造型）</span>
@@ -784,6 +794,34 @@
           <div class="field-group" style="display:flex; align-items:center; gap:8px; padding-top:20px;">
             <input id="cfgRequireStudent" type="checkbox" style="width:18px; height:18px; accent-color:var(--ginger-main);" />
             <label for="cfgRequireStudent" style="margin:0; cursor:pointer;">強制填寫隊名、姓名與學號才可生成報告</label>
+          </div>
+        </div>
+
+        <div style="border-top: 1.5px dashed var(--border-warm); padding-top: 12px; margin-bottom: 14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+            <strong style="font-size:0.88rem; color:var(--bp-navy);">🤖 全班免 Key 雲端多模態 AI 引擎（任意造型 3D 拆解）</strong>
+            <span id="adminAiStatusBadge" class="pill-tag">偵測雲端 AI 狀態中...</span>
+          </div>
+          <p id="adminAiStatusDesc" style="font-size:0.76rem; color:var(--cocoa-muted); margin-bottom:8px;">
+            上線 Netlify 後系統將自動啟用 Netlify AI Gateway（全班免設定）；老師亦可在此貼上自己的 Google AI Studio Gemini API Key，安全儲存於雲端供全班手機共用（學生瀏覽器永遠看不到金鑰）。
+          </p>
+          <div class="param-grid" style="margin-bottom:8px;">
+            <div class="field-group">
+              <label for="adminCloudGeminiKey">老師雲端共用 Gemini API Key（選填覆寫）</label>
+              <input id="adminCloudGeminiKey" class="input-text" style="margin-top:0;" type="password" placeholder="貼上 AIza... 金鑰（留空則保留目前雲端設定）" />
+            </div>
+            <div class="field-group">
+              <label for="adminCloudGeminiModel">雲端辨識模型</label>
+              <select id="adminCloudGeminiModel" class="input-text" style="margin-top:0;">
+                <option value="gemini-2.5-flash">gemini-2.5-flash（推薦・快速精準）</option>
+                <option value="gemini-2.5-pro">gemini-2.5-pro（複雜建築深度拆解）</option>
+                <option value="gemini-2.0-flash">gemini-2.0-flash（高相容性備援）</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button id="saveCloudAiBtn" class="btn btn-blueprint btn-sm" type="button">💾 儲存全班雲端 AI 設定</button>
+            <button id="clearCloudAiKeyBtn" class="btn btn-secondary btn-sm" type="button">↺ 清除老師金鑰（改用 Netlify Gateway）</button>
           </div>
         </div>
 

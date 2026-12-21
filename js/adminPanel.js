@@ -14,6 +14,7 @@ const DEFAULT_PASS = 'teacher888';
 let cloudAvailable = false;
 let cloudChecked = false;
 let activeAdminPass = '';
+let cloudAiState = { ready: false, source: 'none', model: 'gemini-2.5-flash' };
 
 // --- IndexedDB 本機大容量報告儲存（離線／本機預覽備援）---
 const IDB_NAME = 'gingerbread_reports_db_v1';
@@ -88,8 +89,12 @@ export function isCloudEnabled() {
   return cloudAvailable;
 }
 
-export async function initCloudConnection() {
-  if (cloudChecked) return cloudAvailable;
+export function getCloudAiStatus() {
+  return { ...cloudAiState };
+}
+
+export async function initCloudConnection(forceRefresh = false) {
+  if (cloudChecked && !forceRefresh) return cloudAvailable;
   cloudChecked = true;
   try {
     const ctrl = new AbortController();
@@ -99,9 +104,15 @@ export async function initCloudConnection() {
     if (res.ok) {
       const json = await res.json();
       cloudAvailable = Boolean(json?.cloud);
+      cloudAiState = {
+        ready: Boolean(json?.aiCloudReady),
+        source: json?.aiSource || 'none',
+        model: json?.aiModel || 'gemini-2.5-flash'
+      };
     }
   } catch {
     cloudAvailable = false;
+    cloudAiState = { ready: false, source: 'none', model: 'gemini-2.5-flash' };
   }
 
   // 若雲端已啟用，主動同步老師在雲端設定的課程規範給所有學生手機！
@@ -119,6 +130,57 @@ export async function initCloudConnection() {
   }
 
   return cloudAvailable;
+}
+
+export async function fetchAdminAiConfig() {
+  await initCloudConnection();
+  if (!cloudAvailable || !activeAdminPass) {
+    return { ok: false, offline: true, ...cloudAiState };
+  }
+  try {
+    const res = await fetch('/api/admin/ai-config', {
+      headers: authHeaders(),
+      cache: 'no-store'
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.ok) {
+      cloudAiState = {
+        ready: Boolean(json.aiCloudReady),
+        source: json.aiSource || 'none',
+        model: json.model || 'gemini-2.5-flash'
+      };
+      return json;
+    }
+    return { ok: false, error: json.error || '讀取雲端 AI 設定失敗' };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+export async function saveAdminAiConfig({ apiKey = '', model = 'gemini-2.5-flash', clearKey = false }) {
+  await initCloudConnection();
+  if (!cloudAvailable || !activeAdminPass) {
+    return { ok: false, error: '目前為本機預覽模式，推上 Netlify 後即可雲端儲存全班共用 AI Key' };
+  }
+  try {
+    const res = await fetch('/api/admin/ai-config', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ apiKey, model, clearKey })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.ok) {
+      cloudAiState = {
+        ready: Boolean(json.aiCloudReady),
+        source: json.aiSource || 'none',
+        model: json.model || 'gemini-2.5-flash'
+      };
+      return json;
+    }
+    return { ok: false, error: json.error || '儲存雲端 AI 設定失敗' };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 }
 
 function authHeaders() {
