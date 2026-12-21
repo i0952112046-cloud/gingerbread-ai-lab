@@ -982,7 +982,14 @@
       }
     );
 
-    if (!res.ok) throw new Error(`API 回應錯誤 (${res.status})`);
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error?.message) detail = `${res.status}: ${errJson.error.message}`;
+      } catch {}
+      throw new Error(detail);
+    }
     const json = await res.json();
     const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
@@ -1096,7 +1103,12 @@
     aiAnalyzeBtn.textContent = "⏳ 雲端 AI 視覺評審分析中（約 3–8 秒）...";
 
     try {
-      const apiKey = document.getElementById("gemini-api-key").value.trim();
+      const rawKey = document.getElementById("gemini-api-key").value.trim();
+      // 防止瀏覽器自動填入密碼（例如 teacher888）誤當成 Gemini API Key
+      const apiKey = rawKey.startsWith("AIza") ? rawKey : "";
+      if (rawKey && !apiKey) {
+        document.getElementById("gemini-api-key").value = "";
+      }
       let result;
       if (apiKey) {
         try {
@@ -1105,7 +1117,7 @@
           showToast(`自訂 Gemini API 連線失敗（${err.message}），改試內建評審`, "error");
           result = await analyzeWithLocalVision(currentAiImageDataUrl);
         }
-      } else if (window.location.protocol !== "file:") {
+      } else if (window.location.protocol !== "file:" && !window.location.hostname.endsWith("github.io")) {
         try {
           result = await analyzeWithCloudGateway(currentAiImageDataUrl, getTeamName(teamId));
         } catch (err) {
@@ -1113,6 +1125,9 @@
           result = await analyzeWithLocalVision(currentAiImageDataUrl);
         }
       } else {
+        if (window.location.hostname.endsWith("github.io")) {
+          showToast("GitHub Pages 需在「進階選項」貼上免費 Gemini API Key 才能啟用真人級雲端 AI 評審（目前使用本地簡易引擎）", "info");
+        }
         result = await analyzeWithLocalVision(currentAiImageDataUrl);
       }
 
