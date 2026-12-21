@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#4b2b18" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>三分力學七分甜｜薑餅屋美感競賽評分系統</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-decor" aria-hidden="true"></div>
+
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">🏠</div>
+        <div>
+          <p class="brand-subtitle">三分力學七分甜 · 美感外觀競賽</p>
+          <h1 class="brand-title">薑餅屋競賽評分系統</h1>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="weight-pills" aria-label="評分權重說明">
+          <span class="pill pill-student">學生評分 <strong>20%</strong></span>
+          <span class="pill pill-ai">AI 美感 <strong>20%</strong></span>
+          <span class="pill pill-teacher">教師評分 <strong>60%</strong></span>
+        </div>
+        <span id="sync-status-pill" class="sync-pill offline" title="後臺成績同步狀態">🟡 本機離線模式</span>
+        <button type="button" id="view-mode-toggle" class="view-toggle-btn" title="切換電腦版 / 手機版預覽">
+          📱 手機版預覽
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="main-nav" aria-label="主功能導覽">
+    <div class="container nav-inner">
+      <button class="nav-btn active" data-tab="student" type="button">
+        <span class="nav-icon">🎓</span>
+        <span>學生互評</span>
+        <span class="nav-weight">20%</span>
+      </button>
+      <button class="nav-btn" data-tab="ai" type="button">
+        <span class="nav-icon">✨</span>
+        <span>AI 美感評分</span>
+        <span class="nav-weight">20%</span>
+      </button>
+      <button class="nav-btn" data-tab="teacher" type="button">
+        <span class="nav-icon">👩‍🏫</span>
+        <span>教師評分</span>
+        <span class="nav-weight">60%</span>
+      </button>
+      <button class="nav-btn" data-tab="results" type="button">
+        <span class="nav-icon">📊</span>
+        <span>教師後台與排行</span>
+      </button>
+      <button class="nav-btn" data-tab="reveal" type="button">
+        <span class="nav-icon">🎉</span>
+        <span>成績揭曉</span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <!-- ==================== 1. 學生評分 (20%) ==================== -->
+    <section id="tab-student" class="tab-panel active" aria-labelledby="student-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="student-heading">🎓 學生互評專區 <span class="badge-weight">占總成績 20%</span></h2>
+          <p class="panel-desc">請先選擇「自己的組別」，系統會自動隱藏自己的組別，確保公正互評（不可評分自己組別）。</p>
+        </div>
+        <div class="progress-chip" id="student-progress-chip">尚未選擇組別</div>
+      </div>
+
+      <div class="grid-two">
+        <div class="card">
+          <h3 class="card-title">步驟一：選擇您的組別</h3>
+          <label class="field-label" for="student-own-team">我是來自哪一組？</label>
+          <select id="student-own-team" class="select-input">
+            <option value="">-- 請先選擇自己的組別 --</option>
+          </select>
+
+          <div id="student-target-wrapper" class="target-wrapper disabled">
+            <h3 class="card-title mt-lg">步驟二：選擇受評組別</h3>
+            <label class="field-label" for="student-target-team">要評分的薑餅屋組別（已排除自己組別）</label>
+            <select id="student-target-team" class="select-input" disabled>
+              <option value="">-- 請先選擇自己的組別 --</option>
+            </select>
+
+            <div class="team-status-grid" id="student-team-chips" aria-label="受評組別狀態"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">步驟三：美感外觀評分</h3>
+          <p class="card-subtitle" id="student-scoring-subtitle">請先選擇自己的組別與受評組別後開始評分</p>
+
+          <form id="student-score-form" class="score-form">
+            <div id="student-criteria-list" class="criteria-list"></div>
+
+            <div class="total-preview-box">
+              <span>本次給予總分</span>
+              <strong id="student-preview-total">0 分</strong>
+            </div>
+
+            <div class="form-group">
+              <label class="field-label" for="student-comment">給這組的美感回饋（選填）</label>
+              <textarea id="student-comment" class="text-input" rows="2" placeholder="例如：糖霜屋頂層次很細緻、配色很有聖誕氛圍！"></textarea>
+            </div>
+
+            <button type="submit" id="student-submit-btn" class="btn btn-primary btn-full" disabled>
+              送出學生評分
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card mt-lg">
+        <div class="card-header-row">
+          <h3 class="card-title">📋 本組已送出的評分紀錄</h3>
+          <span class="hint-text" id="student-history-hint">選擇自己組別後可查看或修改紀錄</span>
+        </div>
+        <div id="student-history-list" class="history-list empty-state">尚未選擇組別</div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. AI 美感評分 (20%) ==================== -->
+    <section id="tab-ai" class="tab-panel" aria-labelledby="ai-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="ai-heading">✨ AI 薑餅屋美感評分系統 <span class="badge-weight">占總成績 20%</span></h2>
+          <p class="panel-desc">針對作品外觀難易度、色彩美感搭配、結構對稱與整體造型進行智慧視覺分析與量化評分。</p>
+        </div>
+        <div class="progress-chip" id="ai-progress-chip">已完成 0 / 11 組</div>
+      </div>
+
+      <div class="grid-two">
+        <div class="card">
+          <h3 class="card-title">1. 選擇組別並上傳作品照片</h3>
+          <label class="field-label" for="ai-target-team">受評組別</label>
+          <select id="ai-target-team" class="select-input">
+            <option value="">-- 請選擇要進行 AI 評分的組別 --</option>
+          </select>
+
+          <div class="upload-zone" id="ai-upload-zone" tabindex="0" role="button" aria-label="點擊或拖曳上傳薑餅屋照片">
+            <input type="file" id="ai-photo-input" accept="image/*" hidden />
+            <div id="ai-upload-placeholder" class="upload-placeholder">
+              <div class="upload-icon">📸</div>
+              <p class="upload-main">點擊或拖曳薑餅屋照片到此處</p>
+              <p class="upload-sub">支援 JPG、PNG、WebP（建議將薑餅屋置於畫面中央，系統會自動過濾背景）</p>
+            </div>
+            <img id="ai-preview-img" class="preview-img hidden" alt="薑餅屋預覽圖" />
+          </div>
+
+          <details class="api-accordion mt-md">
+            <summary>⚙️ 進階選項：自訂 Gemini API Key（選填，線上版已內建雲端 AI 視覺評審）</summary>
+            <div class="api-box">
+              <label class="field-label" for="gemini-api-key">自訂 Gemini API Key（線上網址預設自動使用雲端 AI 評審，免填 Key）</label>
+              <input type="password" id="gemini-api-key" class="text-input" placeholder="AIza..." autocomplete="off" />
+              <p class="hint-text mt-xs">若在無網路環境開啟單檔版，系統會自動切換為瀏覽器本地離線視覺演算法。</p>
+            </div>
+          </details>
+
+          <button type="button" id="ai-analyze-btn" class="btn btn-accent btn-full mt-md" disabled>
+            🪄 啟動 AI 美感視覺評分
+          </button>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">2. AI 美感分析報告</h3>
+          <div id="ai-result-empty" class="empty-state">
+            請在左側選擇組別並上傳薑餅屋照片，點擊「啟動 AI 美感視覺評分」後將顯示各項指標分數與 AI 講評。
+          </div>
+
+          <div id="ai-result-panel" class="hidden">
+            <div class="ai-score-banner">
+              <div>
+                <span class="ai-mode-badge" id="ai-mode-badge">本地 AI 視覺引擎</span>
+                <h4 id="ai-result-team-name" class="ai-team-title">第 1 組</h4>
+              </div>
+              <div class="ai-total-circle">
+                <strong id="ai-total-score">0</strong>
+                <span>/ 100</span>
+              </div>
+            </div>
+
+            <div id="ai-breakdown-list" class="ai-breakdown-list"></div>
+
+            <div class="ai-comment-box">
+              <h5>💬 AI 美感總評</h5>
+              <p id="ai-comment-text"></p>
+            </div>
+
+            <button type="button" id="ai-save-btn" class="btn btn-primary btn-full mt-md">
+              💾 確認並儲存此組 AI 成績
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-lg">
+        <h3 class="card-title">📊 各組 AI 評分狀態一覽</h3>
+        <div id="ai-overview-grid" class="overview-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. 教師評分 (60%) ==================== -->
+    <section id="tab-teacher" class="tab-panel" aria-labelledby="teacher-heading">
+      <div class="panel-header">
+        <div>
+          <h2 id="teacher-heading">👩‍🏫 教師評分機制 <span class="badge-weight">占總成績 60%</span></h2>
+          <p class="panel-desc">採用與 AI 美感評分相同的專業指標。須先通過密碼驗證並登記教師姓名，方可進行評分。</p>
+        </div>
+        <div id="teacher-auth-badge" class="progress-chip">🔒 尚未驗證</div>
+      </div>
+
+      <!-- 教師登入驗證區 -->
+      <div id="teacher-login-card" class="card login-card">
+        <div class="login-icon">🔐</div>
+        <h3>教師身分驗證</h3>
+        <p class="panel-desc">請輸入競賽評分密碼與您的姓名，即可開始為 11 個組別評分。</p>
+        <form id="teacher-login-form" class="login-form">
+          <div class="form-group">
+            <label class="field-label" for="teacher-password">教師評分密碼</label>
+            <input type="password" id="teacher-password" class="text-input" placeholder="請輸入密碼" required />
+          </div>
+          <div class="form-group">
+            <label class="field-label" for="teacher-name">教師姓名</label>
+            <input type="text" id="teacher-name" class="text-input" placeholder="例如：王小明 老師" required />
+          </div>
+          <p id="teacher-login-error" class="error-text hidden"></p>
+          <button type="submit" class="btn btn-primary btn-full">驗證並進入評分</button>
+        </form>
+      </div>
+
+      <!-- 教師評分主介面（驗證後顯示） -->
+      <div id="teacher-workspace" class="hidden">
+        <div class="teacher-bar card">
+          <div class="teacher-info">
+            <span class="teacher-avatar">👩‍🏫</span>
+            <div>
+              <strong id="active-teacher-name">教師</strong>
+              <span class="hint-text">已通過驗證 · 評分權重 60%</span>
+            </div>
+          </div>
+          <button type="button" id="teacher-logout-btn" class="btn btn-outline">切換 / 登出教師</button>
+        </div>
+
+        <div class="grid-two mt-md">
+          <div class="card">
+            <h3 class="card-title">選擇受評組別</h3>
+            <label class="field-label" for="teacher-target-team">薑餅屋組別（共 11 組）</label>
+            <select id="teacher-target-team" class="select-input">
+              <option value="">-- 請選擇要評分的組別 --</option>
+            </select>
+            <div id="teacher-team-chips" class="team-status-grid mt-md"></div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">教師美感評分表（同 AI 評分指標）</h3>
+            <p class="card-subtitle" id="teacher-scoring-subtitle">請先選擇左側組別</p>
+
+            <form id="teacher-score-form" class="score-form">
+              <div id="teacher-criteria-list" class="criteria-list"></div>
+
+              <div class="total-preview-box">
+                <span>教師評分總計</span>
+                <strong id="teacher-preview-total">0 分</strong>
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="teacher-comment">教師評語與建議（選填）</label>
+                <textarea id="teacher-comment" class="text-input" rows="2" placeholder="記錄該組結構創意或美感亮點..."></textarea>
+              </div>
+
+              <button type="submit" id="teacher-submit-btn" class="btn btn-primary btn-full" disabled>
+                送出教師評分
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card mt-lg">
+          <h3 class="card-title">📝 本位教師已評分紀錄</h3>
+          <div id="teacher-history-list" class="history-list empty-state">尚無評分紀錄</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. 教師後台：成績總覽、排行與揭曉 ==================== -->
+    <section id="tab-results" class="tab-panel" aria-labelledby="results-heading">
+      <!-- 教師後台密碼驗證區 -->
+      <div id="results-login-card" class="card login-card">
+        <div class="login-icon">🔐</div>
+        <h3>教師後台驗證（成績總覽與揭曉）</h3>
+        <p class="panel-desc">為維護競賽公平性與頒獎驚喜感，成績總覽、排行榜與揭曉系統僅限教師輸入密碼檢視。</p>
+        <form id="results-login-form" class="login-form">
+          <div class="form-group">
+            <label class="field-label" for="results-password">教師後台密碼</label>
+            <input type="password" id="results-password" class="text-input" placeholder="請輸入教師密碼" required />
+          </div>
+          <p id="results-login-error" class="error-text hidden"></p>
+          <button type="submit" class="btn btn-primary btn-full">解鎖教師後台</button>
+        </form>
+      </div>
+
+      <!-- 教師後台主內容（驗證後顯示） -->
+      <div id="results-workspace" class="hidden">
+        <div class="panel-header">
+          <div>
+            <h2 id="results-heading">🏆 教師後台：成績總覽與排行榜</h2>
+            <p class="panel-desc">即時彙整：學生評分 (20%) + AI 美感評分 (20%) + 教師評分 (60%) = 總成績 (100%)。</p>
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="export-csv-btn" class="btn btn-outline">📥 匯出 CSV</button>
+            <button type="button" id="export-json-btn" class="btn btn-outline">💾 備份 JSON</button>
+            <label class="btn btn-outline file-btn">
+              📂 匯入合併 JSON
+              <input type="file" id="import-json-input" accept="application/json" hidden />
+            </label>
+            <button type="button" id="reset-data-btn" class="btn btn-danger-outline">🗑️ 重設資料</button>
+            <button type="button" id="results-lock-btn" class="btn btn-outline">🔒 鎖定後台</button>
+          </div>
+        </div>
+
+        <!-- 雲端即時同步設定（GitHub Pages 專用 Firebase 連線） -->
+        <details class="card mb-md team-names-details">
+          <summary>☁️ GitHub Pages 跨手機即時同步設定（Firebase Realtime Database）</summary>
+          <div class="mt-md">
+            <label class="field-label" for="firebase-url-input">Firebase Realtime Database 網址（貼上後所有手機與電腦即可即時同步）</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="url" id="firebase-url-input" class="text-input" style="flex:1;min-width:240px;" placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app" />
+              <button type="button" id="firebase-save-btn" class="btn btn-primary">連線並儲存</button>
+              <button type="button" id="firebase-copy-link-btn" class="btn btn-outline">📋 複製手機分享網址</button>
+            </div>
+            <p class="hint-text mt-xs">提示：也可直接把網址填在 <code>app.js</code> 最上方的 <code>FIREBASE_DB_URL</code> 後推上 GitHub，所有人打開原網址就會自動同步。</p>
+          </div>
+        </details>
+
+        <!-- 組別名稱自訂 -->
+        <details class="card mb-md team-names-details">
+          <summary>✏️ 自訂 11 個組別名稱 / 作品主題（點擊展開）</summary>
+          <div id="team-names-editor" class="team-names-grid mt-md"></div>
+        </details>
+
+        <!-- 前三名榮譽榜 -->
+        <div id="podium-section" class="podium-grid"></div>
+
+        <!-- 完整 11 組排行榜表格 -->
+        <div class="card mt-lg">
+          <div class="card-header-row">
+            <h3 class="card-title">📋 11 組完整成績明細表（前 3 名＋優勝 4 名＋佳作 4 名）</h3>
+            <span class="hint-text">點擊任一組別列可展開詳細評分來源</span>
+          </div>
+          <div class="table-responsive">
+            <table class="results-table">
+              <thead>
+                <tr>
+                  <th>名次</th>
+                  <th>獎項</th>
+                  <th>組別 / 作品名稱</th>
+                  <th>學生評分 (20%)</th>
+                  <th>AI 美感 (20%)</th>
+                  <th>教師評分 (60%)</th>
+                  <th>加權總分</th>
+                  <th>狀態</th>
+                </tr>
+              </thead>
+              <tbody id="results-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 5. 獨立成績揭曉系統（防暴雷） ==================== -->
+    <section id="tab-reveal" class="tab-panel" aria-labelledby="reveal-tab-heading">
+      <div id="reveal-login-card" class="card login-card">
+        <div class="login-icon">🎉</div>
+        <h3 id="reveal-tab-heading">成績揭曉系統（教師密碼驗證）</h3>
+        <p class="panel-desc">獨立防暴雷頒獎專區！輸入教師密碼後可直接啟動大螢幕頒獎，不會提前露出排行榜。</p>
+        <form id="reveal-login-form" class="login-form">
+          <div class="form-group">
+            <label class="field-label" for="reveal-password">教師密碼</label>
+            <input type="password" id="reveal-password" class="text-input" placeholder="請輸入教師密碼" required />
+          </div>
+          <p id="reveal-login-error" class="error-text hidden"></p>
+          <button type="submit" class="btn btn-reveal btn-full">驗證並進入成績揭曉</button>
+        </form>
+      </div>
+
+      <div id="reveal-workspace" class="hidden">
+        <div class="card reveal-launcher-card">
+          <div class="reveal-launcher-icon">🏆</div>
+          <h2>三分力學七分甜 · 薑餅屋競賽成績揭曉</h2>
+          <p class="panel-desc">此畫面已隱藏名次與分數，適合直接投影至大螢幕進行頒獎典禮。</p>
+          <div class="reveal-order-pills">
+            <span class="award-badge award-honorable">1. 🎖️ 佳作（4 名）</span>
+            <span class="hint-text">→</span>
+            <span class="award-badge award-merit">2. 🌟 優勝（4 名）</span>
+            <span class="hint-text">→</span>
+            <span class="award-badge award-top3">3. 🥉 第三名</span>
+            <span class="hint-text">→</span>
+            <span class="award-badge award-top2">4. 🥈 第二名</span>
+            <span class="hint-text">→</span>
+            <span class="award-badge award-top1">5. 🥇 第一名</span>
+          </div>
+          <div class="reveal-launcher-actions">
+            <button type="button" id="open-reveal-btn" class="btn btn-reveal btn-lg">🎉 啟動全螢幕成績揭曉</button>
+            <button type="button" id="reveal-lock-btn" class="btn btn-outline">🔒 鎖定揭曉系統</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 組別詳情 Modal -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="card-header-row">
+        <h3 id="modal-title" class="card-title">組別評分明細</h3>
+        <button type="button" id="modal-close-btn" class="icon-close" aria-label="關閉">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 成績揭曉大螢幕系統 Overlay -->
+  <div id="reveal-overlay" class="reveal-overlay hidden" role="dialog" aria-modal="true" aria-label="成績揭曉系統">
+    <div id="reveal-confetti" class="reveal-confetti" aria-hidden="true"></div>
+    <div class="reveal-container">
+      <div class="reveal-topbar">
+        <div>
+          <span class="reveal-kicker">三分力學七分甜 · 薑餅屋美感競賽</span>
+          <h2 class="reveal-title">🎉 成績揭曉頒獎典禮</h2>
+        </div>
+        <div class="reveal-top-actions">
+          <span id="reveal-progress-pill" class="reveal-pill">已揭曉 0 / 11 組</span>
+          <label class="reveal-toggle">
+            <input type="checkbox" id="reveal-show-score" checked />
+            <span>顯示總分</span>
+          </label>
+          <button type="button" id="reveal-close-btn" class="btn btn-outline">✕ 結束揭曉</button>
+        </div>
+      </div>
+
+      <!-- 中央聚光燈揭曉舞台 -->
+      <div id="reveal-spotlight" class="reveal-spotlight">
+        <div id="reveal-tier-badge" class="reveal-tier-badge">準備開始</div>
+        <div id="reveal-card-content" class="reveal-card-content">
+          <p class="reveal-prompt-emoji">🥁</p>
+          <h3 class="reveal-prompt-title">準備揭曉：佳作（4 名）→ 優勝（4 名）→ 第 3、2、1 名</h3>
+          <p class="reveal-prompt-sub">點擊下方「揭曉下一名」（或按空白鍵）開始頒獎！</p>
+        </div>
+      </div>
+
+      <!-- 控制按鈕列 -->
+      <div class="reveal-controls">
+        <button type="button" id="reveal-next-btn" class="btn btn-reveal btn-lg">🥁 揭曉下一名</button>
+        <button type="button" id="reveal-batch-btn" class="btn btn-accent btn-lg">✨ 一次揭曉本獎項</button>
+        <button type="button" id="reveal-reset-btn" class="btn btn-outline">↺ 重新開始</button>
+      </div>
+
+      <!-- 已揭曉榮譽榜 -->
+      <div class="reveal-board">
+        <div class="reveal-board-col">
+          <h4>🏆 前三名（第 1、2、3 名）</h4>
+          <div id="reveal-list-top3" class="reveal-list"></div>
+        </div>
+        <div class="reveal-board-col">
+          <h4>🌟 優勝（4 名）</h4>
+          <div id="reveal-list-merit" class="reveal-list"></div>
+        </div>
+        <div class="reveal-board-col">
+          <h4>🎖️ 佳作（4 名）</h4>
+          <div id="reveal-list-honorable" class="reveal-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <canvas id="ai-analysis-canvas" hidden></canvas>
+  <script src="app.js"></script>
+</body>
+</html>

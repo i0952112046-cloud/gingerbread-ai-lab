@@ -1,0 +1,2019 @@
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "gingerbread_contest_v2";
+  const FIREBASE_URL_STORAGE_KEY = "gingerbread_firebase_db_url";
+  // 若要固定綁定雲端即時資料庫（部署至 GitHub Pages 用），請將 Firebase Realtime Database 網址貼在下方引號內：
+  // 例如：const FIREBASE_DB_URL = "https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app";
+  const FIREBASE_DB_URL = "";
+  const TEACHER_PASSWORD = "teacher888";
+  const DEFAULT_TEAMS = [
+    "汪汪隊力大工（營建）",
+    "老大教（營建）",
+    "薑竟文說不會倒（營建）",
+    "薑介石(營建）",
+    "震麼薑單（營建）",
+    "廖會贏天崩開局穿越整頓南大附中薑餅屋（營建）",
+    "你震你的我穩我的（餐飲）",
+    "薑來會更好（餐飲）",
+    "triangle boy 愛吃烏梅汁風味薑餅屋爆哭爆氣 愛吃育政大肉丸（ 餐飲）",
+    "回到高中，我打造了抗震安全屋，拯救了全班（餐飲）",
+    "全場最高分(餐飲)",
+  ];
+  const TEAM_COUNT = DEFAULT_TEAMS.length;
+
+  const WEIGHTS = {
+    student: 0.2,
+    ai: 0.2,
+    teacher: 0.6,
+  };
+
+  // 共用美感評分項目（滿分 100 分）
+  const CRITERIA = [
+    {
+      id: "difficulty",
+      name: "外觀難易度與結構精細度",
+      desc: "建築層次感、屋頂與牆面結構複雜度、糖霜擠花與裝飾細節",
+      max: 25,
+      defaultVal: 20,
+    },
+    {
+      id: "color",
+      name: "色彩美感與搭配",
+      desc: "配色和諧度、節慶色彩點綴、糖果與糖霜的視覺對比",
+      max: 25,
+      defaultVal: 20,
+    },
+    {
+      id: "overall",
+      name: "整體造型與構圖平衡",
+      desc: "比例協調性、對稱或視覺重心穩定度、整體第一眼美感",
+      max: 25,
+      defaultVal: 20,
+    },
+    {
+      id: "creativity",
+      name: "創意表現與主題契合",
+      desc: "造型巧思、故事氛圍營造與薑餅屋美感主題完整度",
+      max: 25,
+      defaultVal: 20,
+    },
+  ];
+
+  // ==================== State ====================
+  function createDefaultState() {
+    const teams = DEFAULT_TEAMS.map((name, idx) => ({
+      id: idx + 1,
+      name,
+    }));
+    return {
+      teams,
+      // studentScores[fromTeamId][targetTeamId] = { scores: {...}, total, comment, updatedAt }
+      studentScores: {},
+      // aiScores[teamId] = { scores: {...}, total, comment, mode, thumbnail, updatedAt }
+      aiScores: {},
+      // teacherScores[teacherName][teamId] = { scores: {...}, total, comment, updatedAt }
+      teacherScores: {},
+    };
+  }
+
+  let state = loadState();
+  let activeTeacher = null;
+  let isBackendUnlocked = false;
+  let pendingAiResult = null;
+  let currentAiImageDataUrl = null;
+  let isLiveBackend = false;
+  let serverVersion = 0;
+  let lastFirebaseHash = "";
+  const syncChannel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("gingerbread_sync") : null;
+
+  function sanitizeFirebaseUrl(raw) {
+    const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+    if (!trimmed) return "";
+    if (!/^https:\/\/[a-z0-9.-]+(firebaseio\.com|firebasedatabase\.app)$/i.test(trimmed)) {
+      return "";
+    }
+    return trimmed;
+  }
+
+  function resolveFirebaseUrl() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fromParam = sanitizeFirebaseUrl(params.get("fb"));
+      if (fromParam) {
+        localStorage.setItem(FIREBASE_URL_STORAGE_KEY, fromParam);
+        return fromParam;
+      }
+    } catch {}
+    const fromConst = sanitizeFirebaseUrl(FIREBASE_DB_URL);
+    if (fromConst) return fromConst;
+    try {
+      return sanitizeFirebaseUrl(localStorage.getItem(FIREBASE_URL_STORAGE_KEY));
+    } catch {
+      return "";
+    }
+  }
+
+  let activeFirebaseUrl = resolveFirebaseUrl();
+
+  function encodeFbKey(str) {
+    return encodeURIComponent(String(str)).replace(/\./g, "%2E");
+  }
+
+  function decodeFbKey(str) {
+    try {
+      return decodeURIComponent(String(str));
+    } catch {
+      return String(str);
+    }
+  }
+
+  // Firebase 對純數字鍵可能會回傳陣列（含 null），此函式統一轉回一般物件
+  function normalizeMap(raw, decodeKeys = false) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    if (Array.isArray(raw)) {
+      raw.forEach((val, idx) => {
+        if (val !== null && val !== undefined) out[String(idx)] = val;
+      });
+    } else {
+      Object.entries(raw).forEach(([k, v]) => {
+        if (v !== null && v !== undefined) {
+          out[decodeKeys ? decodeFbKey(k) : k] = v;
+        }
+      });
+    }
+    return out;
+  }
+
+  function normalizeNestedMap(raw, decodeOuter = false) {
+    const outer = normalizeMap(raw, decodeOuter);
+    const out = {};
+    Object.entries(outer).forEach(([k, v]) => {
+      out[k] = normalizeMap(v, false);
+    });
+    return out;
+  }
+
+  function updateSyncPill(live, timeText) {
+    const pill = document.getElementById("sync-status-pill");
+    if (!pill) return;
+    if (live) {
+      pill.className = "sync-pill live";
+      const label = activeFirebaseUrl ? "Firebase 即時同步" : "即時同步";
+      pill.textContent = timeText ? `🟢 ${label} (${timeText})` : `🟢 ${label}中`;
+    } else {
+      pill.className = "sync-pill offline";
+      pill.textContent = "🟡 本機離線模式";
+    }
+  }
+
+  function applyRemoteState(nextState, nextVersion, updatedAt) {
+    if (!nextState) return;
+    state = {
+      teams: Array.isArray(nextState.teams) && nextState.teams.length === TEAM_COUNT ? nextState.teams : state.teams,
+      studentScores: nextState.studentScores || {},
+      aiScores: nextState.aiScores || {},
+      teacherScores: nextState.teacherScores || {},
+    };
+    if (typeof nextVersion === "number") serverVersion = nextVersion;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+    const tStr = updatedAt ? new Date(updatedAt).toLocaleTimeString("zh-TW", { hour12: false }) : "";
+    updateSyncPill(isLiveBackend, tStr);
+
+    // 重新整理各頁籤顯示（不打斷使用者目前選擇的下拉選單）
+    populateStudentOwnTeams();
+    populateStudentTargetTeams(studentOwnSelect.value);
+    populateAiTeams();
+    renderAiOverview();
+    populateTeacherTeams();
+    renderTeacherHistory();
+    renderResults();
+  }
+
+  async function firebasePut(subPath, value) {
+    const res = await fetch(`${activeFirebaseUrl}/contest/${subPath}.json`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(value),
+    });
+    if (!res.ok) throw new Error(`Firebase 寫入失敗 (${res.status})，請確認資料庫規則已開啟讀寫`);
+    return res.json();
+  }
+
+  async function firebaseFetchState() {
+    const res = await fetch(`${activeFirebaseUrl}/contest.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Firebase 讀取失敗 (${res.status})`);
+    const raw = await res.json();
+    const base = createDefaultState();
+    if (!raw) {
+      return { state: base, updatedAt: new Date().toISOString() };
+    }
+    const teamsArr = Array.isArray(raw.teams) && raw.teams.length === TEAM_COUNT ? raw.teams : base.teams;
+    return {
+      state: {
+        teams: teamsArr,
+        studentScores: normalizeNestedMap(raw.studentScores, false),
+        aiScores: normalizeMap(raw.aiScores, false),
+        teacherScores: normalizeNestedMap(raw.teacherScores, true),
+      },
+      updatedAt: raw.updatedAt || new Date().toISOString(),
+    };
+  }
+
+  async function apiPost(endpoint, payload) {
+    if (activeFirebaseUrl) {
+      const now = new Date().toISOString();
+      if (endpoint === "/api/score/student") {
+        await firebasePut(`studentScores/${payload.fromTeamId}/${payload.targetTeamId}`, payload.record);
+      } else if (endpoint === "/api/score/ai") {
+        await firebasePut(`aiScores/${payload.teamId}`, payload.record);
+      } else if (endpoint === "/api/score/teacher") {
+        if (payload.password !== TEACHER_PASSWORD) throw new Error("教師密碼錯誤");
+        await firebasePut(`teacherScores/${encodeFbKey(payload.teacherName)}/${payload.teamId}`, payload.record);
+      } else if (endpoint === "/api/teams") {
+        await firebasePut("teams", payload.teams);
+      } else if (endpoint === "/api/import") {
+        const current = (await firebaseFetchState()).state;
+        if (payload.studentScores) {
+          Object.entries(payload.studentScores).forEach(([fId, targets]) => {
+            if (!current.studentScores[fId]) current.studentScores[fId] = {};
+            Object.assign(current.studentScores[fId], targets);
+          });
+          await firebasePut("studentScores", current.studentScores);
+        }
+        if (payload.aiScores) {
+          Object.assign(current.aiScores, payload.aiScores);
+          await firebasePut("aiScores", current.aiScores);
+        }
+        if (payload.teacherScores) {
+          const encodedMap = {};
+          Object.entries(current.teacherScores).forEach(([tName, targets]) => {
+            encodedMap[encodeFbKey(tName)] = targets;
+          });
+          Object.entries(payload.teacherScores).forEach(([tName, targets]) => {
+            const k = encodeFbKey(tName);
+            if (!encodedMap[k]) encodedMap[k] = {};
+            Object.assign(encodedMap[k], targets);
+          });
+          await firebasePut("teacherScores", encodedMap);
+        }
+      } else if (endpoint === "/api/reset") {
+        if (payload.password !== TEACHER_PASSWORD) throw new Error("教師密碼錯誤");
+        await fetch(`${activeFirebaseUrl}/contest.json`, { method: "DELETE" });
+      }
+      await firebasePut("updatedAt", now);
+      const fresh = await firebaseFetchState();
+      isLiveBackend = true;
+      lastFirebaseHash = JSON.stringify(fresh.state);
+      applyRemoteState(fresh.state, serverVersion + 1, fresh.updatedAt);
+      return { ok: true, state: fresh.state, updatedAt: fresh.updatedAt };
+    }
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    isLiveBackend = true;
+    applyRemoteState(data.state, data.version, data.updatedAt);
+    return data;
+  }
+
+  async function pollServerState() {
+    if (activeFirebaseUrl) {
+      try {
+        const fresh = await firebaseFetchState();
+        const hash = JSON.stringify(fresh.state);
+        const wasOffline = !isLiveBackend;
+        isLiveBackend = true;
+        if (wasOffline || hash !== lastFirebaseHash) {
+          lastFirebaseHash = hash;
+          applyRemoteState(fresh.state, serverVersion + 1, fresh.updatedAt);
+        } else {
+          updateSyncPill(true);
+        }
+      } catch {
+        if (isLiveBackend) {
+          isLiveBackend = false;
+          updateSyncPill(false);
+        }
+      }
+      return;
+    }
+
+    if (window.location.protocol === "file:") {
+      updateSyncPill(false);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/state?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("not ok");
+      const data = await res.json();
+      const wasOffline = !isLiveBackend;
+      isLiveBackend = true;
+      if (wasOffline || (typeof data.version === "number" && data.version > serverVersion)) {
+        applyRemoteState(data.state, data.version, data.updatedAt);
+      } else {
+        updateSyncPill(true);
+      }
+    } catch {
+      if (isLiveBackend) {
+        isLiveBackend = false;
+        updateSyncPill(false);
+      }
+    }
+  }
+
+  if (syncChannel) {
+    syncChannel.onmessage = (ev) => {
+      if (ev.data && ev.data.type === "STATE_UPDATED" && !isLiveBackend) {
+        state = loadState();
+        applyRemoteState(state, serverVersion);
+      }
+    };
+  }
+  window.addEventListener("storage", (ev) => {
+    if (ev.key === STORAGE_KEY && !isLiveBackend) {
+      state = loadState();
+      applyRemoteState(state, serverVersion);
+    }
+  });
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createDefaultState();
+      const parsed = JSON.parse(raw);
+      const base = createDefaultState();
+      return {
+        teams: Array.isArray(parsed.teams) && parsed.teams.length === TEAM_COUNT ? parsed.teams : base.teams,
+        studentScores: parsed.studentScores || {},
+        aiScores: parsed.aiScores || {},
+        teacherScores: parsed.teacherScores || {},
+      };
+    } catch {
+      return createDefaultState();
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (syncChannel) syncChannel.postMessage({ type: "STATE_UPDATED" });
+    } catch (err) {
+      showToast("儲存空間已滿，建議先匯出備份並清除部分照片", "error");
+      console.error(err);
+    }
+  }
+
+  // ==================== Helpers ====================
+  function getTeamName(teamId) {
+    const found = state.teams.find((t) => t.id === Number(teamId));
+    return found ? found.name : `第 ${teamId} 組`;
+  }
+
+  function showToast(message, type = "info") {
+    const container = document.getElementById("toast-container");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, 3200);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderCriteriaSliders(containerId, prefix, onChange) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = CRITERIA.map(
+      (c) => `
+      <div class="criterion-item">
+        <div class="criterion-top">
+          <span class="criterion-name">${c.name}</span>
+          <span class="criterion-score"><span id="${prefix}-val-${c.id}">${c.defaultVal}</span> / ${c.max}</span>
+        </div>
+        <p class="criterion-desc">${c.desc}</p>
+        <input
+          type="range"
+          min="0"
+          max="${c.max}"
+          value="${c.defaultVal}"
+          id="${prefix}-input-${c.id}"
+          data-criterion="${c.id}"
+          class="range-slider"
+        />
+      </div>
+    `
+    ).join("");
+
+    container.querySelectorAll(".range-slider").forEach((slider) => {
+      slider.addEventListener("input", () => {
+        const cid = slider.dataset.criterion;
+        document.getElementById(`${prefix}-val-${cid}`).textContent = slider.value;
+        onChange();
+      });
+    });
+    onChange();
+  }
+
+  function readCriteriaValues(prefix) {
+    const scores = {};
+    let total = 0;
+    CRITERIA.forEach((c) => {
+      const val = Number(document.getElementById(`${prefix}-input-${c.id}`).value) || 0;
+      scores[c.id] = val;
+      total += val;
+    });
+    return { scores, total };
+  }
+
+  function setCriteriaValues(prefix, scores, onChange) {
+    CRITERIA.forEach((c) => {
+      const val = scores && scores[c.id] !== undefined ? scores[c.id] : c.defaultVal;
+      const input = document.getElementById(`${prefix}-input-${c.id}`);
+      const label = document.getElementById(`${prefix}-val-${c.id}`);
+      if (input && label) {
+        input.value = val;
+        label.textContent = val;
+      }
+    });
+    onChange();
+  }
+
+  // ==================== Navigation ====================
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.tab;
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(`tab-${tab}`).classList.add("active");
+      if (tab === "results") renderResults();
+      if (tab === "ai") renderAiOverview();
+    });
+  });
+
+  // ==================== 1. Student Scoring (20%) ====================
+  const studentOwnSelect = document.getElementById("student-own-team");
+  const studentTargetSelect = document.getElementById("student-target-team");
+  const studentTargetWrapper = document.getElementById("student-target-wrapper");
+  const studentSubmitBtn = document.getElementById("student-submit-btn");
+
+  function updateStudentPreviewTotal() {
+    const { total } = readCriteriaValues("student");
+    document.getElementById("student-preview-total").textContent = `${total} 分`;
+  }
+
+  function populateStudentOwnTeams() {
+    const prev = studentOwnSelect.value;
+    studentOwnSelect.innerHTML = `<option value="">-- 請先選擇自己的組別 --</option>` +
+      state.teams.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+    if (prev) studentOwnSelect.value = prev;
+  }
+
+  function populateStudentTargetTeams(ownId) {
+    const prevTarget = studentTargetSelect.value;
+    if (!ownId) {
+      studentTargetWrapper.classList.add("disabled");
+      studentTargetSelect.disabled = true;
+      studentTargetSelect.innerHTML = `<option value="">-- 請先選擇自己的組別 --</option>`;
+      document.getElementById("student-team-chips").innerHTML = "";
+      document.getElementById("student-progress-chip").textContent = "尚未選擇組別";
+      studentSubmitBtn.disabled = true;
+      return;
+    }
+
+    studentTargetWrapper.classList.remove("disabled");
+
+    // 核心規則：排除自己的組別，且排除已評分過的組別（評完即從選單消失，移至下方紀錄）
+    const myScores = state.studentScores[ownId] || {};
+    const remainingTeams = state.teams.filter((t) => t.id !== Number(ownId) && !myScores[t.id]);
+    const scoredCount = Object.keys(myScores).length;
+
+    document.getElementById("student-progress-chip").textContent =
+      `${getTeamName(ownId)}：已評 ${scoredCount} / ${TEAM_COUNT - 1} 組`;
+
+    const chipsContainer = document.getElementById("student-team-chips");
+
+    if (remainingTeams.length === 0) {
+      studentTargetSelect.disabled = true;
+      studentTargetSelect.innerHTML = `<option value="">🎉 本組已完成所有組別的評分！</option>`;
+      studentTargetSelect.value = "";
+      chipsContainer.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">🎉 太棒了！本組已完成所有 ${TEAM_COUNT - 1} 個組別的互評，請於下方檢視「本組已送出的評分紀錄」。</div>`;
+      renderStudentHistory(ownId);
+      return;
+    }
+
+    studentTargetSelect.disabled = false;
+    studentTargetSelect.innerHTML =
+      `<option value="">-- 請選擇尚未評分的組別（剩餘 ${remainingTeams.length} 組） --</option>` +
+      remainingTeams
+        .map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`)
+        .join("");
+
+    if (prevTarget && remainingTeams.some((t) => t.id === Number(prevTarget))) {
+      studentTargetSelect.value = prevTarget;
+    } else {
+      studentTargetSelect.value = "";
+    }
+
+    const chipsHtml = remainingTeams
+      .map((t) => {
+        const isActive = Number(studentTargetSelect.value) === t.id;
+        return `
+          <button type="button" class="team-chip ${isActive ? "active" : ""}" data-target="${t.id}">
+            <strong>${escapeHtml(t.name)}</strong>
+            <span class="team-chip-status">待評分</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    chipsContainer.innerHTML = chipsHtml;
+    chipsContainer.querySelectorAll(".team-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        studentTargetSelect.value = chip.dataset.target;
+        handleStudentTargetChange();
+      });
+    });
+
+    renderStudentHistory(ownId);
+  }
+
+  function handleStudentTargetChange() {
+    const ownId = Number(studentOwnSelect.value);
+    const targetId = Number(studentTargetSelect.value);
+
+    // 更新 chip active 狀態
+    document.querySelectorAll("#student-team-chips .team-chip").forEach((c) => {
+      c.classList.toggle("active", Number(c.dataset.target) === targetId);
+    });
+
+    if (!ownId || !targetId) {
+      studentSubmitBtn.disabled = true;
+      document.getElementById("student-scoring-subtitle").textContent =
+        "請先選擇自己的組別與受評組別後開始評分";
+      return;
+    }
+
+    if (ownId === targetId) {
+      showToast("不可以評分自己的組別！", "error");
+      studentTargetSelect.value = "";
+      studentSubmitBtn.disabled = true;
+      return;
+    }
+
+    studentSubmitBtn.disabled = false;
+    const existing = state.studentScores[ownId]?.[targetId];
+    document.getElementById("student-scoring-subtitle").textContent =
+      `正在由【${getTeamName(ownId)}】評分【${getTeamName(targetId)}】${existing ? "（修改先前評分）" : ""}`;
+
+    if (existing) {
+      setCriteriaValues("student", existing.scores, updateStudentPreviewTotal);
+      document.getElementById("student-comment").value = existing.comment || "";
+    } else {
+      setCriteriaValues("student", null, updateStudentPreviewTotal);
+      document.getElementById("student-comment").value = "";
+    }
+  }
+
+  function renderStudentHistory(ownId) {
+    const listEl = document.getElementById("student-history-list");
+    const myScores = state.studentScores[ownId] || {};
+    const entries = Object.entries(myScores);
+    if (!ownId) {
+      listEl.className = "history-list empty-state";
+      listEl.textContent = "尚未選擇組別";
+      return;
+    }
+    if (entries.length === 0) {
+      listEl.className = "history-list empty-state";
+      listEl.textContent = `${getTeamName(ownId)} 尚未送出任何評分紀錄`;
+      return;
+    }
+    listEl.className = "history-list";
+    listEl.innerHTML = entries
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(
+        ([targetId, rec]) => `
+        <div class="history-item">
+          <div class="history-top">
+            <span>${escapeHtml(getTeamName(targetId))}</span>
+            <span class="history-score">${rec.total} 分</span>
+          </div>
+          <div class="history-meta">
+            難度 ${rec.scores.difficulty} · 色彩 ${rec.scores.color} · 整體 ${rec.scores.overall} · 創意 ${rec.scores.creativity}
+          </div>
+          ${rec.comment ? `<div class="history-meta mt-xs">評語：${escapeHtml(rec.comment)}</div>` : ""}
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  studentOwnSelect.addEventListener("change", () => {
+    const ownId = studentOwnSelect.value;
+    studentTargetSelect.value = "";
+    populateStudentTargetTeams(ownId);
+    handleStudentTargetChange();
+  });
+
+  studentTargetSelect.addEventListener("change", handleStudentTargetChange);
+
+  document.getElementById("student-score-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ownId = Number(studentOwnSelect.value);
+    const targetId = Number(studentTargetSelect.value);
+    if (!ownId || !targetId) return;
+    if (ownId === targetId) {
+      showToast("違反規則：不可以評分自己的組別", "error");
+      return;
+    }
+
+    const { scores, total } = readCriteriaValues("student");
+    const comment = document.getElementById("student-comment").value.trim();
+    const record = {
+      scores,
+      total,
+      comment,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isLiveBackend) {
+      try {
+        await apiPost("/api/score/student", { fromTeamId: ownId, targetTeamId: targetId, record });
+        studentTargetSelect.value = "";
+        document.getElementById("student-comment").value = "";
+        setCriteriaValues("student", null, updateStudentPreviewTotal);
+        handleStudentTargetChange();
+        showToast(`已即時同步對「${getTeamName(targetId)}」的學生評分（${total} 分）`, "success");
+        return;
+      } catch (err) {
+        showToast(`即時同步失敗：${err.message}`, "error");
+        return;
+      }
+    }
+
+    if (!state.studentScores[ownId]) state.studentScores[ownId] = {};
+    state.studentScores[ownId][targetId] = record;
+    saveState();
+    studentTargetSelect.value = "";
+    document.getElementById("student-comment").value = "";
+    setCriteriaValues("student", null, updateStudentPreviewTotal);
+    populateStudentTargetTeams(ownId);
+    handleStudentTargetChange();
+    showToast(`已儲存對「${getTeamName(targetId)}」的學生評分（${total} 分）`, "success");
+  });
+
+  // ==================== 2. AI Aesthetic Scoring (20%) ====================
+  const aiTargetSelect = document.getElementById("ai-target-team");
+  const aiUploadZone = document.getElementById("ai-upload-zone");
+  const aiPhotoInput = document.getElementById("ai-photo-input");
+  const aiPreviewImg = document.getElementById("ai-preview-img");
+  const aiUploadPlaceholder = document.getElementById("ai-upload-placeholder");
+  const aiAnalyzeBtn = document.getElementById("ai-analyze-btn");
+
+  function populateAiTeams() {
+    const prev = aiTargetSelect.value;
+    aiTargetSelect.innerHTML =
+      `<option value="">-- 請選擇要進行 AI 評分的組別 --</option>` +
+      state.teams
+        .map((t) => {
+          const done = state.aiScores[t.id] ? ` ✓ (${state.aiScores[t.id].total}分)` : "";
+          return `<option value="${t.id}">${escapeHtml(t.name)}${done}</option>`;
+        })
+        .join("");
+    if (prev) aiTargetSelect.value = prev;
+  }
+
+  function updateAiButtonState() {
+    aiAnalyzeBtn.disabled = !(aiTargetSelect.value && currentAiImageDataUrl);
+  }
+
+  function handleAiImageFile(file) {
+    if (!file || !file.type.startsWith("image/")) {
+      showToast("請選擇有效的圖片檔案（JPG / PNG / WebP）", "error");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      currentAiImageDataUrl = ev.target.result;
+      aiPreviewImg.src = currentAiImageDataUrl;
+      aiPreviewImg.classList.remove("hidden");
+      aiUploadPlaceholder.classList.add("hidden");
+      updateAiButtonState();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  aiUploadZone.addEventListener("click", () => aiPhotoInput.click());
+  aiUploadZone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") aiPhotoInput.click();
+  });
+  aiPhotoInput.addEventListener("change", (e) => {
+    if (e.target.files[0]) handleAiImageFile(e.target.files[0]);
+  });
+  aiUploadZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    aiUploadZone.classList.add("dragover");
+  });
+  aiUploadZone.addEventListener("dragleave", () => aiUploadZone.classList.remove("dragover"));
+  aiUploadZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    aiUploadZone.classList.remove("dragover");
+    if (e.dataTransfer.files[0]) handleAiImageFile(e.dataTransfer.files[0]);
+  });
+
+  aiTargetSelect.addEventListener("change", () => {
+    updateAiButtonState();
+    const tid = Number(aiTargetSelect.value);
+    if (tid && state.aiScores[tid]) {
+      displayAiResult(tid, state.aiScores[tid]);
+    }
+  });
+
+  // 內建本地端電腦視覺美感分析引擎（聚焦中央薑餅屋主體，過濾背景雜物）
+  async function analyzeWithLocalVision(dataUrl) {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = dataUrl;
+    });
+
+    const size = 200;
+    const canvas = document.getElementById("ai-analysis-canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, size, size);
+    const { data } = ctx.getImageData(0, 0, size, size);
+
+    const gray = new Float32Array(size * size);
+    const isSubject = new Uint8Array(size * size);
+    const isAccent = new Uint8Array(size * size);
+
+    // 聚焦中央主體區域 (x: 20%~80%, y: 18%~82%)，排除四周背景道具與植物
+    const xMin = Math.floor(size * 0.2);
+    const xMax = Math.floor(size * 0.8);
+    const yMin = Math.floor(size * 0.18);
+    const yMax = Math.floor(size * 0.82);
+
+    let roiPixels = 0;
+    let subjectPixels = 0;
+    let icingPixels = 0;
+    let candyAccentPixels = 0;
+    let sumSatSubject = 0;
+    const hueBinsSubject = new Int32Array(12);
+    let leftSubjectLuma = 0;
+    let rightSubjectLuma = 0;
+    let leftCount = 0;
+    let rightCount = 0;
+    let lumaSum = 0;
+    let lumaSqSum = 0;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const pIdx = y * size + x;
+        const idx = pIdx * 4;
+        const r = data[idx] / 255;
+        const g = data[idx + 1] / 255;
+        const b = data[idx + 2] / 255;
+
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const delta = max - min;
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const sat = max === 0 ? 0 : delta / max;
+
+        gray[pIdx] = luma;
+
+        // 僅統計中央主體 ROI
+        if (x < xMin || x >= xMax || y < yMin || y >= yMax) continue;
+        roiPixels++;
+
+        let hue = 0;
+        if (delta > 0.01) {
+          if (max === r) hue = ((g - b) / delta) % 6;
+          else if (max === g) hue = (b - r) / delta + 2;
+          else hue = (r - g) / delta + 4;
+          hue *= 60;
+          if (hue < 0) hue += 360;
+        }
+
+        // 排除深色背景/松枝/陰影 (低亮度或暗綠色)
+        const isDarkBackground = luma < 0.20 || (hue >= 75 && hue <= 165 && luma < 0.45);
+        if (isDarkBackground) continue;
+
+        // 識別薑餅屋主體：薑餅暖棕、糖霜白、糖果高飽和點綴
+        const isGingerbread = hue >= 15 && hue <= 48 && sat >= 0.22 && sat <= 0.78 && luma >= 0.22 && luma <= 0.74;
+        const isIcing = luma >= 0.78 && sat <= 0.18;
+        const isCandy = sat >= 0.42 && luma >= 0.30;
+
+        if (isGingerbread || isIcing || isCandy) {
+          isSubject[pIdx] = 1;
+          subjectPixels++;
+          if (isIcing) icingPixels++;
+          if (isCandy) {
+            isAccent[pIdx] = 1;
+            candyAccentPixels++;
+          }
+          sumSatSubject += sat;
+          if (sat > 0.18) {
+            hueBinsSubject[Math.min(11, Math.floor(hue / 30))]++;
+          }
+          lumaSum += luma;
+          lumaSqSum += luma * luma;
+          if (x < size / 2) {
+            leftSubjectLuma += luma;
+            leftCount++;
+          } else {
+            rightSubjectLuma += luma;
+            rightCount++;
+          }
+        }
+      }
+    }
+
+    // 若主體遮罩像素太少（例如極特殊色系作品），退回中央 ROI 全體非暗部像素
+    const effectiveSubject = Math.max(subjectPixels, Math.floor(roiPixels * 0.2));
+
+    // 1. 僅計算「薑餅屋主體區域內」的細節邊緣密度（過濾背景松針/裝飾球邊緣）
+    let subjectStrongEdges = 0;
+    let subjectEdgeSum = 0;
+    for (let y = yMin + 1; y < yMax - 1; y++) {
+      for (let x = xMin + 1; x < xMax - 1; x++) {
+        const pIdx = y * size + x;
+        if (!isSubject[pIdx]) continue;
+        // 確保周圍也是主體，避免只算到屋子與背景交界輪廓
+        if (!isSubject[pIdx - 1] || !isSubject[pIdx + 1] || !isSubject[pIdx - size] || !isSubject[pIdx + size]) continue;
+
+        const gx =
+          -gray[(y - 1) * size + (x - 1)] +
+          gray[(y - 1) * size + (x + 1)] -
+          2 * gray[y * size + (x - 1)] +
+          2 * gray[y * size + (x + 1)] -
+          gray[(y + 1) * size + (x - 1)] +
+          gray[(y + 1) * size + (x + 1)];
+        const gy =
+          -gray[(y - 1) * size + (x - 1)] -
+          2 * gray[(y - 1) * size + x] -
+          gray[(y - 1) * size + (x + 1)] +
+          gray[(y + 1) * size + (x - 1)] +
+          2 * gray[(y + 1) * size + x] +
+          gray[(y + 1) * size + (x + 1)];
+        const mag = Math.sqrt(gx * gx + gy * gy);
+        subjectEdgeSum += mag;
+        if (mag > 0.26) subjectStrongEdges++;
+      }
+    }
+
+    const detailDensity = subjectStrongEdges / effectiveSubject; // 純屋身內部細節密度 (約 0.02 ~ 0.22)
+    const candyRatio = candyAccentPixels / effectiveSubject;    // 糖果/彩色點綴比例 (約 0.01 ~ 0.18)
+    const icingRatio = icingPixels / effectiveSubject;          // 糖霜比例
+    const activeColorBins = hueBinsSubject.filter((c) => c > effectiveSubject * 0.012).length;
+    const avgSat = subjectPixels > 0 ? sumSatSubject / subjectPixels : 0.2;
+
+    const lumaMean = subjectPixels > 0 ? lumaSum / subjectPixels : 0.5;
+    const lumaStd = subjectPixels > 0 ? Math.sqrt(Math.max(0, lumaSqSum / subjectPixels - lumaMean * lumaMean)) : 0.15;
+    const leftAvg = leftCount > 0 ? leftSubjectLuma / leftCount : lumaMean;
+    const rightAvg = rightCount > 0 ? rightSubjectLuma / rightCount : lumaMean;
+    const symmetryRatio = 1 - Math.min(1, Math.abs(leftAvg - rightAvg) / 0.25);
+    const subjectCoverage = Math.min(1, subjectPixels / (roiPixels * 0.68));
+
+    // 更嚴謹且具鑑別度的分數映射 (單項 12~25，總分約 55~96)
+    const clamp = (v, min, max) => Math.round(Math.max(min, Math.min(max, v)));
+
+    const difficulty = clamp(
+      12 + Math.min(1, detailDensity / 0.18) * 9.5 + Math.min(1, icingRatio / 0.35) * 3.5,
+      12,
+      25
+    );
+    const color = clamp(
+      12 + Math.min(1, activeColorBins / 6) * 5.5 + Math.min(1, candyRatio / 0.14) * 4.5 + Math.min(1, avgSat / 0.42) * 3,
+      12,
+      25
+    );
+    const overall = clamp(
+      13 + symmetryRatio * 5 + Math.min(1, lumaStd / 0.24) * 4 + subjectCoverage * 3,
+      13,
+      25
+    );
+    const creativity = clamp(
+      12 + Math.min(1, detailDensity / 0.16) * 5.5 + Math.min(1, candyRatio / 0.12) * 4.5 + Math.min(1, (subjectEdgeSum / effectiveSubject) / 0.38) * 3,
+      12,
+      25
+    );
+
+    const scores = { difficulty, color, overall, creativity };
+    const total = difficulty + color + overall + creativity;
+
+    // 依據實際屋身指標生成精準講評
+    const remarks = [];
+    if (difficulty >= 22) remarks.push("薑餅屋本體結構層次豐富，屋身與糖霜細節密度高");
+    else if (difficulty >= 18) remarks.push("薑餅屋本體輪廓清楚，具備基礎糖霜裝飾與結構感");
+    else remarks.push("薑餅屋造型較為簡約素雅，若能增加屋瓦紋理、立體門窗或繁複糖霜擠花會更具難度感");
+
+    if (color >= 21) remarks.push("屋身色彩點綴繽紛和諧，糖果與糖霜對比鮮明");
+    else if (color >= 17) remarks.push("屋身配色溫潤自然，但彩色糖果或裝飾點綴可再更豐富");
+    else remarks.push("屋身色調偏單一素面，建議多運用色彩糖果提升視覺亮點");
+
+    if (overall >= 21) remarks.push("主體構圖置中穩重、比例協調");
+    else remarks.push("整體造型尚穩，可再強化立體層次與視覺張力");
+
+    const thumbnail = canvas.toDataURL("image/jpeg", 0.72);
+
+    return {
+      scores,
+      total,
+      comment: `${remarks.join("；")}。（已自動過濾背景道具，僅針對中央薑餅屋主體評估）`,
+      mode: "本地 AI 視覺引擎（主體聚焦版）",
+      thumbnail,
+    };
+  }
+
+  async function analyzeWithGemini(dataUrl, apiKey) {
+    const { base64, mimeType, thumbnail } = await resizeImageForUpload(dataUrl, 768);
+
+    const prompt = `你是一位專業且公正的「三分力學七分甜薑餅屋美感競賽」評審老師。
+請仔細觀察照片中的「薑餅屋作品本體」，嚴格忽略背景的桌子、松枝、松果、背景燈串、牆面或非作品本身的擺設道具。
+請拉開作品之間的鑑別度，嚴格依據以下標準給予 4 項整數分數（每項 0~25 分）：
+1. difficulty（外觀難易度與結構精細度）：10~15 分為簡易基礎小屋（如雙片 A 字屋／合掌屋）；16~19 分為一般單層屋；20~22 分為多面細節結構；23~25 分為高難度立體建築（多層高塔／燈塔／城堡、透光設計、附屬碼頭帆船等）。
+2. color（色彩美感與搭配）：僅評估屋身與糖霜糖果本身配色層次。
+3. overall（整體造型與構圖平衡）：評估比例協調性、工整度與驚豔感。
+4. creativity（創意表現與主題契合）：評估造型巧思與故事性。
+請用親切具體像真人評審的繁體中文撰寫約 80~120 字的 comment 總評，嚴格只回傳 JSON：
+{"difficulty": 18, "color": 19, "overall": 18, "creativity": 17, "comment": "..."}`;
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: mimeType, data: base64 } },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.35,
+          },
+        }),
+      }
+    );
+
+    if (!res.ok) throw new Error(`API 回應錯誤 (${res.status})`);
+    const json = await res.json();
+    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error("無法解析 AI 回傳格式");
+    const parsed = JSON.parse(jsonMatch[0]);
+
+    const clamp25 = (n) => Math.max(0, Math.min(25, Math.round(Number(n) || 0)));
+    const scores = {
+      difficulty: clamp25(parsed.difficulty),
+      color: clamp25(parsed.color),
+      overall: clamp25(parsed.overall),
+      creativity: clamp25(parsed.creativity),
+    };
+    const total = scores.difficulty + scores.color + scores.overall + scores.creativity;
+
+    return {
+      scores,
+      total,
+      comment: parsed.comment || "AI 已完成美感外觀評估。",
+      mode: "Gemini Vision AI (自訂 Key)",
+      thumbnail,
+    };
+  }
+
+  function displayAiResult(teamId, result) {
+    document.getElementById("ai-result-empty").classList.add("hidden");
+    document.getElementById("ai-result-panel").classList.remove("hidden");
+    document.getElementById("ai-mode-badge").textContent = result.mode;
+    document.getElementById("ai-result-team-name").textContent = getTeamName(teamId);
+    document.getElementById("ai-total-score").textContent = result.total;
+    document.getElementById("ai-comment-text").textContent = result.comment;
+
+    document.getElementById("ai-breakdown-list").innerHTML = CRITERIA.map((c) => {
+      const val = result.scores[c.id] || 0;
+      const pct = Math.round((val / c.max) * 100);
+      return `
+        <div class="ai-bar-item">
+          <div class="ai-bar-top">
+            <span>${c.name}</span>
+            <span>${val} / ${c.max}</span>
+          </div>
+          <div class="ai-bar-track">
+            <div class="ai-bar-fill" style="width: ${pct}%"></div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  async function resizeImageForUpload(dataUrl, maxDim = 768) {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = dataUrl;
+    });
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (w > maxDim || h > maxDim) {
+      const scale = maxDim / Math.max(w, h);
+      w = Math.round(w * scale);
+      h = Math.round(h * scale);
+    }
+    const canvas = document.getElementById("ai-analysis-canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, w, h);
+    const resizedUrl = canvas.toDataURL("image/jpeg", 0.82);
+
+    // 同步產生 180px 小縮圖供成績明細使用
+    const thumbCanvas = document.createElement("canvas");
+    const tScale = 180 / Math.max(w, h);
+    thumbCanvas.width = Math.max(1, Math.round(w * tScale));
+    thumbCanvas.height = Math.max(1, Math.round(h * tScale));
+    thumbCanvas.getContext("2d").drawImage(img, 0, 0, thumbCanvas.width, thumbCanvas.height);
+    const thumbnail = thumbCanvas.toDataURL("image/jpeg", 0.72);
+
+    return {
+      base64: resizedUrl.split(",")[1],
+      mimeType: "image/jpeg",
+      thumbnail,
+    };
+  }
+
+  async function analyzeWithCloudGateway(dataUrl, teamName) {
+    const { base64, mimeType, thumbnail } = await resizeImageForUpload(dataUrl, 768);
+    const res = await fetch("/api/ai-evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageBase64: base64, mimeType, teamName }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return {
+      scores: data.scores,
+      total: data.total,
+      comment: data.comment,
+      mode: data.mode || "雲端 Gemini AI 視覺評審",
+      thumbnail,
+    };
+  }
+
+  aiAnalyzeBtn.addEventListener("click", async () => {
+    const teamId = Number(aiTargetSelect.value);
+    if (!teamId || !currentAiImageDataUrl) return;
+
+    aiAnalyzeBtn.disabled = true;
+    aiAnalyzeBtn.textContent = "⏳ 雲端 AI 視覺評審分析中（約 3–8 秒）...";
+
+    try {
+      const apiKey = document.getElementById("gemini-api-key").value.trim();
+      let result;
+      if (apiKey) {
+        try {
+          result = await analyzeWithGemini(currentAiImageDataUrl, apiKey);
+        } catch (err) {
+          showToast(`自訂 Gemini API 連線失敗（${err.message}），改試內建評審`, "error");
+          result = await analyzeWithLocalVision(currentAiImageDataUrl);
+        }
+      } else if (window.location.protocol !== "file:") {
+        try {
+          result = await analyzeWithCloudGateway(currentAiImageDataUrl, getTeamName(teamId));
+        } catch (err) {
+          showToast(`雲端 AI 暫時繁忙（${err.message}），已切換本地視覺引擎`, "error");
+          result = await analyzeWithLocalVision(currentAiImageDataUrl);
+        }
+      } else {
+        result = await analyzeWithLocalVision(currentAiImageDataUrl);
+      }
+
+      pendingAiResult = { teamId, ...result };
+      displayAiResult(teamId, result);
+      showToast(`AI 分析完成！總分 ${result.total} 分，請確認並儲存`, "success");
+    } catch (err) {
+      showToast("影像分析失敗，請換一張照片重試", "error");
+      console.error(err);
+    } finally {
+      aiAnalyzeBtn.disabled = false;
+      aiAnalyzeBtn.textContent = "🪄 啟動 AI 美感視覺評分";
+    }
+  });
+
+  document.getElementById("ai-save-btn").addEventListener("click", async () => {
+    if (!pendingAiResult) {
+      const tid = Number(aiTargetSelect.value);
+      if (tid && state.aiScores[tid]) {
+        showToast("此組 AI 成績已儲存", "info");
+      }
+      return;
+    }
+    const { teamId, ...rest } = pendingAiResult;
+    const record = {
+      ...rest,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isLiveBackend) {
+      try {
+        await apiPost("/api/score/ai", { teamId, record });
+        showToast(`已即時同步「${getTeamName(teamId)}」的 AI 美感成績（${rest.total} 分）`, "success");
+        return;
+      } catch (err) {
+        showToast(`即時同步失敗：${err.message}`, "error");
+        return;
+      }
+    }
+
+    state.aiScores[teamId] = record;
+    saveState();
+    populateAiTeams();
+    renderAiOverview();
+    showToast(`已儲存「${getTeamName(teamId)}」的 AI 美感成績（${rest.total} 分）`, "success");
+  });
+
+  function renderAiOverview() {
+    const doneCount = Object.keys(state.aiScores).length;
+    document.getElementById("ai-progress-chip").textContent = `已完成 ${doneCount} / ${TEAM_COUNT} 組`;
+
+    const grid = document.getElementById("ai-overview-grid");
+    grid.innerHTML = state.teams
+      .map((t) => {
+        const rec = state.aiScores[t.id];
+        return `
+          <div class="overview-card ${rec ? "done" : ""}" data-team="${t.id}">
+            <div class="history-top">
+              <span>${escapeHtml(t.name)}</span>
+              <span class="history-score">${rec ? `${rec.total} 分` : "—"}</span>
+            </div>
+            <div class="history-meta">${rec ? rec.mode : "尚未進行 AI 評分"}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll(".overview-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const tid = card.dataset.team;
+        aiTargetSelect.value = tid;
+        updateAiButtonState();
+        if (state.aiScores[tid]) {
+          pendingAiResult = null;
+          displayAiResult(Number(tid), state.aiScores[tid]);
+        }
+      });
+    });
+  }
+
+  // ==================== 3. Teacher Scoring (60%) ====================
+  const teacherLoginCard = document.getElementById("teacher-login-card");
+  const teacherWorkspace = document.getElementById("teacher-workspace");
+  const teacherTargetSelect = document.getElementById("teacher-target-team");
+  const teacherSubmitBtn = document.getElementById("teacher-submit-btn");
+
+  function updateTeacherPreviewTotal() {
+    const { total } = readCriteriaValues("teacher");
+    document.getElementById("teacher-preview-total").textContent = `${total} 分`;
+  }
+
+  document.getElementById("teacher-login-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pwd = document.getElementById("teacher-password").value;
+    const name = document.getElementById("teacher-name").value.trim();
+    const errEl = document.getElementById("teacher-login-error");
+
+    if (pwd !== TEACHER_PASSWORD) {
+      errEl.textContent = "密碼錯誤，請確認教師評分密碼。";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    if (!name) {
+      errEl.textContent = "請輸入教師姓名後再進入評分。";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    errEl.classList.add("hidden");
+    activeTeacher = name;
+    unlockResultsBackend();
+    document.getElementById("teacher-password").value = "";
+    document.getElementById("active-teacher-name").textContent = `${activeTeacher}`;
+    document.getElementById("teacher-auth-badge").textContent = `✅ 已驗證：${activeTeacher}`;
+    teacherLoginCard.classList.add("hidden");
+    teacherWorkspace.classList.remove("hidden");
+
+    populateTeacherTeams();
+    renderTeacherHistory();
+    showToast(`歡迎 ${activeTeacher}，已進入教師評分與後台系統`, "success");
+  });
+
+  document.getElementById("teacher-logout-btn").addEventListener("click", () => {
+    activeTeacher = null;
+    teacherTargetSelect.value = "";
+    teacherSubmitBtn.disabled = true;
+    document.getElementById("teacher-auth-badge").textContent = "🔒 尚未驗證";
+    teacherWorkspace.classList.add("hidden");
+    teacherLoginCard.classList.remove("hidden");
+  });
+
+  function populateTeacherTeams() {
+    if (!activeTeacher) return;
+    const prev = teacherTargetSelect.value;
+    const myScores = state.teacherScores[activeTeacher] || {};
+
+    teacherTargetSelect.innerHTML =
+      `<option value="">-- 請選擇要評分的組別 --</option>` +
+      state.teams
+        .map((t) => {
+          const done = myScores[t.id] ? ` ✓ (${myScores[t.id].total}分)` : "";
+          return `<option value="${t.id}">${escapeHtml(t.name)}${done}</option>`;
+        })
+        .join("");
+
+    if (prev) teacherTargetSelect.value = prev;
+
+    const chips = document.getElementById("teacher-team-chips");
+    chips.innerHTML = state.teams
+      .map((t) => {
+        const rec = myScores[t.id];
+        const isActive = Number(teacherTargetSelect.value) === t.id;
+        return `
+          <button type="button" class="team-chip ${rec ? "scored" : ""} ${isActive ? "active" : ""}" data-team="${t.id}">
+            <strong>${escapeHtml(t.name)}</strong>
+            <span class="team-chip-status">${rec ? `已評 ${rec.total} 分` : "待評分"}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    chips.querySelectorAll(".team-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        teacherTargetSelect.value = chip.dataset.team;
+        handleTeacherTargetChange();
+      });
+    });
+  }
+
+  function handleTeacherTargetChange() {
+    if (!activeTeacher) return;
+    const tid = Number(teacherTargetSelect.value);
+
+    document.querySelectorAll("#teacher-team-chips .team-chip").forEach((c) => {
+      c.classList.toggle("active", Number(c.dataset.team) === tid);
+    });
+
+    if (!tid) {
+      teacherSubmitBtn.disabled = true;
+      document.getElementById("teacher-scoring-subtitle").textContent = "請先選擇左側組別";
+      return;
+    }
+
+    teacherSubmitBtn.disabled = false;
+    const existing = state.teacherScores[activeTeacher]?.[tid];
+    document.getElementById("teacher-scoring-subtitle").textContent =
+      `教師【${activeTeacher}】評分【${getTeamName(tid)}】${existing ? "（修改先前評分）" : ""}`;
+
+    if (existing) {
+      setCriteriaValues("teacher", existing.scores, updateTeacherPreviewTotal);
+      document.getElementById("teacher-comment").value = existing.comment || "";
+    } else {
+      setCriteriaValues("teacher", null, updateTeacherPreviewTotal);
+      document.getElementById("teacher-comment").value = "";
+    }
+  }
+
+  function renderTeacherHistory() {
+    const listEl = document.getElementById("teacher-history-list");
+    if (!activeTeacher) return;
+    const myScores = state.teacherScores[activeTeacher] || {};
+    const entries = Object.entries(myScores);
+    if (entries.length === 0) {
+      listEl.className = "history-list empty-state";
+      listEl.textContent = `${activeTeacher} 尚未送出任何評分紀錄`;
+      return;
+    }
+    listEl.className = "history-list";
+    listEl.innerHTML = entries
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(
+        ([tid, rec]) => `
+        <div class="history-item">
+          <div class="history-top">
+            <span>${escapeHtml(getTeamName(tid))}</span>
+            <span class="history-score">${rec.total} 分</span>
+          </div>
+          <div class="history-meta">
+            難度 ${rec.scores.difficulty} · 色彩 ${rec.scores.color} · 整體 ${rec.scores.overall} · 創意 ${rec.scores.creativity}
+          </div>
+          ${rec.comment ? `<div class="history-meta mt-xs">評語：${escapeHtml(rec.comment)}</div>` : ""}
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  teacherTargetSelect.addEventListener("change", handleTeacherTargetChange);
+
+  document.getElementById("teacher-score-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeTeacher) return;
+    const tid = Number(teacherTargetSelect.value);
+    if (!tid) return;
+
+    const { scores, total } = readCriteriaValues("teacher");
+    const comment = document.getElementById("teacher-comment").value.trim();
+    const record = {
+      scores,
+      total,
+      comment,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isLiveBackend) {
+      try {
+        await apiPost("/api/score/teacher", {
+          teacherName: activeTeacher,
+          teamId: tid,
+          password: TEACHER_PASSWORD,
+          record,
+        });
+        handleTeacherTargetChange();
+        showToast(`已即時同步教師評分：「${getTeamName(tid)}」${total} 分`, "success");
+        return;
+      } catch (err) {
+        showToast(`即時同步失敗：${err.message}`, "error");
+        return;
+      }
+    }
+
+    if (!state.teacherScores[activeTeacher]) state.teacherScores[activeTeacher] = {};
+    state.teacherScores[activeTeacher][tid] = record;
+    saveState();
+    populateTeacherTeams();
+    handleTeacherTargetChange();
+    renderTeacherHistory();
+    showToast(`已儲存教師評分：「${getTeamName(tid)}」${total} 分`, "success");
+  });
+
+  // ==================== 4. Teacher Backend: Results, Awards & Reveal ====================
+  const resultsLoginCard = document.getElementById("results-login-card");
+  const resultsWorkspace = document.getElementById("results-workspace");
+
+  function unlockResultsBackend() {
+    isBackendUnlocked = true;
+    resultsLoginCard.classList.add("hidden");
+    resultsWorkspace.classList.remove("hidden");
+    renderResults();
+  }
+
+  function lockResultsBackend() {
+    isBackendUnlocked = false;
+    resultsWorkspace.classList.add("hidden");
+    resultsLoginCard.classList.remove("hidden");
+    document.getElementById("results-password").value = "";
+  }
+
+  document.getElementById("results-login-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pwd = document.getElementById("results-password").value;
+    const errEl = document.getElementById("results-login-error");
+    if (pwd !== TEACHER_PASSWORD) {
+      errEl.textContent = "密碼錯誤，請輸入正確的教師後台密碼。";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    errEl.classList.add("hidden");
+    document.getElementById("results-password").value = "";
+    unlockResultsBackend();
+    showToast("已解鎖教師後台（成績總覽與揭曉系統）", "success");
+  });
+
+  document.getElementById("results-lock-btn").addEventListener("click", () => {
+    lockResultsBackend();
+    showToast("已鎖定教師後台", "info");
+  });
+
+  function getAwardInfo(rank) {
+    if (rank === 1) return { label: "🥇 第一名", tier: "top1", tierTitle: "🥇 第一名（冠軍）", badgeClass: "award-top1" };
+    if (rank === 2) return { label: "🥈 第二名", tier: "top2", tierTitle: "🥈 第二名（亞軍）", badgeClass: "award-top2" };
+    if (rank === 3) return { label: "🥉 第三名", tier: "top3", tierTitle: "🥉 第三名（季軍）", badgeClass: "award-top3" };
+    if (rank >= 4 && rank <= 7) return { label: "🌟 優勝", tier: "merit", tierTitle: "🌟 優勝（4 名）", badgeClass: "award-merit" };
+    return { label: "🎖️ 佳作", tier: "honorable", tierTitle: "🎖️ 佳作（4 名）", badgeClass: "award-honorable" };
+  }
+
+  function getRankedSummaries() {
+    const summaries = state.teams.map((t) => computeTeamSummary(t.id));
+    summaries.sort((a, b) => b.weightedTotal - a.weightedTotal || a.teamId - b.teamId);
+    return summaries.map((s, idx) => ({
+      ...s,
+      rank: idx + 1,
+      award: getAwardInfo(idx + 1),
+    }));
+  }
+
+  function computeTeamSummary(teamId) {
+    // 學生評分平均
+    const studentList = [];
+    Object.entries(state.studentScores).forEach(([fromId, targets]) => {
+      if (Number(fromId) !== teamId && targets[teamId]) {
+        studentList.push({ fromId: Number(fromId), ...targets[teamId] });
+      }
+    });
+    const studentAvg =
+      studentList.length > 0
+        ? studentList.reduce((acc, r) => acc + r.total, 0) / studentList.length
+        : null;
+
+    // AI 美感評分
+    const aiRec = state.aiScores[teamId] || null;
+    const aiScore = aiRec ? aiRec.total : null;
+
+    // 教師評分平均
+    const teacherList = [];
+    Object.entries(state.teacherScores).forEach(([teacherName, targets]) => {
+      if (targets[teamId]) {
+        teacherList.push({ teacherName, ...targets[teamId] });
+      }
+    });
+    const teacherAvg =
+      teacherList.length > 0
+        ? teacherList.reduce((acc, r) => acc + r.total, 0) / teacherList.length
+        : null;
+
+    const weightedTotal =
+      (studentAvg ?? 0) * WEIGHTS.student +
+      (aiScore ?? 0) * WEIGHTS.ai +
+      (teacherAvg ?? 0) * WEIGHTS.teacher;
+
+    const isComplete = studentAvg !== null && aiScore !== null && teacherAvg !== null;
+
+    return {
+      teamId,
+      name: getTeamName(teamId),
+      studentAvg,
+      studentList,
+      aiScore,
+      aiRec,
+      teacherAvg,
+      teacherList,
+      weightedTotal,
+      isComplete,
+    };
+  }
+
+  function renderTeamNamesEditor() {
+    const container = document.getElementById("team-names-editor");
+    container.innerHTML = state.teams
+      .map(
+        (t) => `
+      <div>
+        <label class="field-label" for="edit-team-${t.id}">組別 ${t.id}</label>
+        <input type="text" id="edit-team-${t.id}" class="text-input" value="${escapeHtml(t.name)}" data-team-id="${t.id}" />
+      </div>
+    `
+      )
+      .join("");
+
+    container.querySelectorAll("input").forEach((input) => {
+      input.addEventListener("change", async () => {
+        const tid = Number(input.dataset.teamId);
+        const val = input.value.trim() || `第 ${tid} 組`;
+        const team = state.teams.find((t) => t.id === tid);
+        if (team) {
+          team.name = val;
+          if (isLiveBackend) {
+            try {
+              await apiPost("/api/teams", { teams: state.teams });
+              showToast(`已即時更新組別名稱為「${val}」`, "success");
+              return;
+            } catch (err) {
+              showToast(`更新失敗：${err.message}`, "error");
+            }
+          }
+          saveState();
+          populateStudentOwnTeams();
+          populateStudentTargetTeams(studentOwnSelect.value);
+          populateAiTeams();
+          populateTeacherTeams();
+          renderResults();
+          showToast(`已更新組別名稱為「${val}」`, "success");
+        }
+      });
+    });
+  }
+
+  function renderResults() {
+    if (!isBackendUnlocked) return;
+    renderTeamNamesEditor();
+    const summaries = getRankedSummaries();
+
+    const medals = ["🥇", "🥈", "🥉"];
+    document.getElementById("podium-section").innerHTML = summaries
+      .slice(0, 3)
+      .map(
+        (s, idx) => `
+        <div class="podium-card rank-${idx + 1}">
+          <div class="podium-medal">${medals[idx]}</div>
+          <div>
+            <div class="hint-text">第 ${idx + 1} 名</div>
+            <div class="podium-team">${escapeHtml(s.name)}</div>
+            <div class="podium-score">${s.weightedTotal.toFixed(2)} 分</div>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    const tbody = document.getElementById("results-tbody");
+    tbody.innerHTML = summaries
+      .map((s) => {
+        const stText = s.studentAvg !== null ? `${s.studentAvg.toFixed(1)} (${s.studentList.length}票)` : "待評分";
+        const aiText = s.aiScore !== null ? `${s.aiScore.toFixed(1)}` : "待評分";
+        const tcText = s.teacherAvg !== null ? `${s.teacherAvg.toFixed(1)} (${s.teacherList.length}位)` : "待評分";
+        return `
+          <tr data-team-id="${s.teamId}">
+            <td><strong>#${s.rank}</strong></td>
+            <td><span class="award-badge ${s.award.badgeClass}">${s.award.label}</span></td>
+            <td><strong>${escapeHtml(s.name)}</strong></td>
+            <td>${stText}</td>
+            <td>${aiText}</td>
+            <td>${tcText}</td>
+            <td class="score-cell-main">${s.weightedTotal.toFixed(2)}</td>
+            <td>
+              <span class="status-pill ${s.isComplete ? "status-complete" : "status-partial"}">
+                ${s.isComplete ? "已完成" : "評分中"}
+              </span>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll("tr").forEach((row) => {
+      row.addEventListener("click", () => openTeamModal(Number(row.dataset.teamId)));
+    });
+  }
+
+  // ==================== 5. 獨立成績揭曉頒獎系統（佳作4→優勝4→第3、2、1名） ====================
+  const revealLoginCard = document.getElementById("reveal-login-card");
+  const revealWorkspace = document.getElementById("reveal-workspace");
+  const revealOverlay = document.getElementById("reveal-overlay");
+  const revealNextBtn = document.getElementById("reveal-next-btn");
+  const revealBatchBtn = document.getElementById("reveal-batch-btn");
+  const revealShowScoreCheckbox = document.getElementById("reveal-show-score");
+
+  document.getElementById("reveal-login-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pwd = document.getElementById("reveal-password").value;
+    const errEl = document.getElementById("reveal-login-error");
+    if (pwd !== TEACHER_PASSWORD) {
+      errEl.textContent = "密碼錯誤，請輸入正確的教師密碼。";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    errEl.classList.add("hidden");
+    document.getElementById("reveal-password").value = "";
+    revealLoginCard.classList.add("hidden");
+    revealWorkspace.classList.remove("hidden");
+    showToast("已進入獨立成績揭曉專區（防暴雷模式）", "success");
+  });
+
+  document.getElementById("reveal-lock-btn").addEventListener("click", () => {
+    revealWorkspace.classList.add("hidden");
+    revealLoginCard.classList.remove("hidden");
+    document.getElementById("reveal-password").value = "";
+    showToast("已鎖定成績揭曉系統", "info");
+  });
+
+  let revealOrder = [];
+  let revealedCount = 0;
+
+  function launchConfetti(count = 45) {
+    const container = document.getElementById("reveal-confetti");
+    const colors = ["#fbbf24", "#ef4444", "#22c55e", "#60a5fa", "#f472b6", "#fffaf0"];
+    for (let i = 0; i < count; i++) {
+      const piece = document.createElement("div");
+      piece.className = "confetti-piece";
+      piece.style.left = `${Math.random() * 100}%`;
+      piece.style.background = colors[i % colors.length];
+      piece.style.animationDelay = `${Math.random() * 0.45}s`;
+      piece.style.animationDuration = `${2.2 + Math.random() * 1.4}s`;
+      container.appendChild(piece);
+      setTimeout(() => piece.remove(), 3800);
+    }
+  }
+
+  function openRevealCeremony() {
+    const ranked = getRankedSummaries();
+    // 揭曉順序：第 11 → 8 名（佳作 4 名）→ 第 7 → 4 名（優勝 4 名）→ 第 3 名 → 第 2 名 → 第 1 名
+    revealOrder = [...ranked].reverse();
+    revealedCount = 0;
+    revealOverlay.classList.remove("hidden");
+    renderRevealState(null);
+  }
+
+  function renderRevealState(justRevealedItems) {
+    const showScore = revealShowScoreCheckbox.checked;
+    const total = revealOrder.length;
+    document.getElementById("reveal-progress-pill").textContent = `已揭曉 ${revealedCount} / ${total} 組`;
+
+    const revealedSet = new Set(revealOrder.slice(0, revealedCount).map((item) => item.teamId));
+    const justSet = new Set((justRevealedItems || []).map((item) => item.teamId));
+
+    // 更新中央聚光燈舞台
+    const tierBadge = document.getElementById("reveal-tier-badge");
+    const cardContent = document.getElementById("reveal-card-content");
+
+    if (!justRevealedItems || justRevealedItems.length === 0) {
+      tierBadge.textContent = "準備開始 · 共 11 組";
+      cardContent.innerHTML = `
+        <p class="reveal-prompt-emoji">🥁</p>
+        <h3 class="reveal-prompt-title">揭曉順序：佳作（4 名）→ 優勝（4 名）→ 第 3、2、1 名</h3>
+        <p class="reveal-prompt-sub">點擊下方「揭曉下一名」（或按空白鍵）開始頒獎！</p>
+      `;
+    } else if (justRevealedItems.length === 1) {
+      const w = justRevealedItems[0];
+      tierBadge.textContent = w.award.tierTitle;
+      cardContent.innerHTML = `
+        <div class="reveal-winner-rank">${w.award.label}（總名次 第 ${w.rank} 名）</div>
+        <div class="reveal-winner-name">${escapeHtml(w.name)}</div>
+        ${showScore ? `<div class="reveal-winner-score">${w.weightedTotal.toFixed(2)} 分</div>` : ""}
+      `;
+    } else {
+      // 一次揭曉同獎項多位得主
+      const first = justRevealedItems[0];
+      tierBadge.textContent = `${first.award.tierTitle} 得獎名單`;
+      cardContent.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;width:100%;margin-top:8px;">
+          ${justRevealedItems
+            .map(
+              (w) => `
+            <div style="background:rgba(255,255,255,0.12);border:1px solid rgba(253,230,138,0.5);border-radius:14px;padding:12px 14px;">
+              <div style="font-size:13px;color:#fde68a;font-weight:700;">${w.award.label}（第 ${w.rank} 名）</div>
+              <div style="font-size:18px;font-weight:800;margin:4px 0;">${escapeHtml(w.name)}</div>
+              ${showScore ? `<div style="font-size:14px;color:#fef08a;">${w.weightedTotal.toFixed(2)} 分</div>` : ""}
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      `;
+    }
+
+    // 觸發重播動畫
+    cardContent.style.animation = "none";
+    void cardContent.offsetWidth;
+    cardContent.style.animation = "";
+
+    // 更新按鈕狀態
+    const done = revealedCount >= total;
+    revealNextBtn.disabled = done;
+    revealBatchBtn.disabled = done;
+    if (done) {
+      revealNextBtn.textContent = "🎊 全部 11 組已揭曉完畢！";
+      revealBatchBtn.textContent = "✨ 頒獎完成";
+    } else {
+      const nextItem = revealOrder[revealedCount];
+      revealNextBtn.textContent = `🥁 揭曉下一名（${nextItem.award.label}）`;
+      if (nextItem.award.tier === "honorable" || nextItem.award.tier === "merit") {
+        revealBatchBtn.textContent = `✨ 一次揭曉本階段（${nextItem.award.tierTitle}）`;
+        revealBatchBtn.classList.remove("hidden");
+      } else {
+        revealBatchBtn.classList.add("hidden");
+      }
+    }
+
+    // 更新下方三欄榮譽榜
+    const byRank = [...revealOrder].reverse(); // rank 1..11
+    const renderSlot = (item) => {
+      const isRev = revealedSet.has(item.teamId);
+      const isJust = justSet.has(item.teamId);
+      if (!isRev) {
+        return `<div class="reveal-slot"><span>${item.award.label}（第 ${item.rank} 名）</span><span>尚未揭曉</span></div>`;
+      }
+      return `
+        <div class="reveal-slot revealed ${isJust ? "just-revealed" : ""}">
+          <span>${item.award.label} · ${escapeHtml(item.name)}</span>
+          ${showScore ? `<span style="color:#fde68a;white-space:nowrap;">${item.weightedTotal.toFixed(2)} 分</span>` : ""}
+        </div>
+      `;
+    };
+
+    document.getElementById("reveal-list-top3").innerHTML = byRank.slice(0, 3).map(renderSlot).join("");
+    document.getElementById("reveal-list-merit").innerHTML = byRank.slice(3, 7).map(renderSlot).join("");
+    document.getElementById("reveal-list-honorable").innerHTML = byRank.slice(7, 11).map(renderSlot).join("");
+  }
+
+  function revealNextOne() {
+    if (revealedCount >= revealOrder.length) return;
+    const item = revealOrder[revealedCount];
+    revealedCount += 1;
+    renderRevealState([item]);
+    if (item.rank === 1) launchConfetti(90);
+    else if (item.rank <= 3) launchConfetti(50);
+    else launchConfetti(20);
+  }
+
+  function revealCurrentTierBatch() {
+    if (revealedCount >= revealOrder.length) return;
+    const targetTier = revealOrder[revealedCount].award.tier;
+    const batch = [];
+    while (revealedCount < revealOrder.length && revealOrder[revealedCount].award.tier === targetTier) {
+      batch.push(revealOrder[revealedCount]);
+      revealedCount += 1;
+    }
+    renderRevealState(batch);
+    launchConfetti(40);
+  }
+
+  document.getElementById("open-reveal-btn").addEventListener("click", openRevealCeremony);
+  revealNextBtn.addEventListener("click", revealNextOne);
+  revealBatchBtn.addEventListener("click", revealCurrentTierBatch);
+  document.getElementById("reveal-reset-btn").addEventListener("click", () => {
+    revealedCount = 0;
+    renderRevealState(null);
+  });
+  document.getElementById("reveal-close-btn").addEventListener("click", () => {
+    revealOverlay.classList.add("hidden");
+  });
+  revealShowScoreCheckbox.addEventListener("change", () => {
+    const last = revealedCount > 0 ? [revealOrder[revealedCount - 1]] : null;
+    renderRevealState(last);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (revealOverlay.classList.contains("hidden")) return;
+    if (e.key === "Escape") {
+      revealOverlay.classList.add("hidden");
+    } else if (e.key === " " || e.key === "ArrowRight") {
+      e.preventDefault();
+      revealNextOne();
+    }
+  });
+
+  function openTeamModal(teamId) {
+    const s = computeTeamSummary(teamId);
+    document.getElementById("modal-title").textContent = `${s.name} — 評分明細`;
+
+    const body = document.getElementById("modal-body");
+    body.innerHTML = `
+      <div class="total-preview-box">
+        <span>加權總分（學生20% + AI20% + 教師60%）</span>
+        <strong>${s.weightedTotal.toFixed(2)} 分</strong>
+      </div>
+
+      <div class="detail-section">
+        <h4>🎓 學生互評（平均：${s.studentAvg !== null ? s.studentAvg.toFixed(2) : "尚無"}）</h4>
+        ${
+          s.studentList.length === 0
+            ? `<p class="hint-text">尚無其他組別評分</p>`
+            : s.studentList
+                .map(
+                  (r) => `<p class="hint-text">• ${escapeHtml(getTeamName(r.fromId))}：<strong>${r.total} 分</strong>${r.comment ? ` — ${escapeHtml(r.comment)}` : ""}</p>`
+                )
+                .join("")
+        }
+      </div>
+
+      <div class="detail-section">
+        <h4>✨ AI 美感評分（${s.aiScore !== null ? `${s.aiScore} 分 · ${escapeHtml(s.aiRec.mode)}` : "尚未評分"}）</h4>
+        ${
+          s.aiRec
+            ? `
+              ${s.aiRec.thumbnail ? `<img src="${s.aiRec.thumbnail}" alt="作品縮圖" style="max-height:150px;border-radius:10px;margin-bottom:8px;" />` : ""}
+              <p class="hint-text">難度 ${s.aiRec.scores.difficulty} · 色彩 ${s.aiRec.scores.color} · 整體 ${s.aiRec.scores.overall} · 創意 ${s.aiRec.scores.creativity}</p>
+              <p style="font-size:13px;margin:6px 0 0;">${escapeHtml(s.aiRec.comment)}</p>
+            `
+            : `<p class="hint-text">尚未上傳照片進行 AI 評分</p>`
+        }
+      </div>
+
+      <div class="detail-section">
+        <h4>👩‍🏫 教師評分（平均：${s.teacherAvg !== null ? s.teacherAvg.toFixed(2) : "尚無"}）</h4>
+        ${
+          s.teacherList.length === 0
+            ? `<p class="hint-text">尚無教師評分</p>`
+            : s.teacherList
+                .map(
+                  (r) => `<p class="hint-text">• ${escapeHtml(r.teacherName)}：<strong>${r.total} 分</strong>（難度${r.scores.difficulty}/色彩${r.scores.color}/整體${r.scores.overall}/創意${r.scores.creativity}）${r.comment ? ` — ${escapeHtml(r.comment)}` : ""}</p>`
+                )
+                .join("")
+        }
+      </div>
+    `;
+
+    document.getElementById("detail-modal").classList.remove("hidden");
+  }
+
+  function closeModal() {
+    document.getElementById("detail-modal").classList.add("hidden");
+  }
+  document.getElementById("modal-close-btn").addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop").addEventListener("click", closeModal);
+
+  // ==================== Export / Import / Reset ====================
+  document.getElementById("export-csv-btn").addEventListener("click", () => {
+    const summaries = getRankedSummaries();
+
+    const rows = [
+      ["名次", "獎項", "組別名稱", "學生平均(20%)", "學生票數", "AI美感(20%)", "教師平均(60%)", "教師人數", "加權總分"],
+      ...summaries.map((s) => [
+        s.rank,
+        s.award.label,
+        s.name,
+        s.studentAvg !== null ? s.studentAvg.toFixed(2) : "",
+        s.studentList.length,
+        s.aiScore !== null ? s.aiScore : "",
+        s.teacherAvg !== null ? s.teacherAvg.toFixed(2) : "",
+        s.teacherList.length,
+        s.weightedTotal.toFixed(2),
+      ]),
+    ];
+
+    const csvContent = "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `薑餅屋競賽成績_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("已匯出 CSV 成績表", "success");
+  });
+
+  document.getElementById("export-json-btn").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `薑餅屋評分備份_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("已匯出 JSON 備份檔", "success");
+  });
+
+  document.getElementById("import-json-input").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      try {
+        const incoming = JSON.parse(ev.target.result);
+        if (isLiveBackend) {
+          await apiPost("/api/import", incoming);
+          showToast("已成功匯入並即時同步至後臺！", "success");
+          return;
+        }
+        // 合併學生評分
+        if (incoming.studentScores) {
+          Object.entries(incoming.studentScores).forEach(([fromId, targets]) => {
+            if (!state.studentScores[fromId]) state.studentScores[fromId] = {};
+            Object.assign(state.studentScores[fromId], targets);
+          });
+        }
+        // 合併 AI 評分
+        if (incoming.aiScores) {
+          Object.assign(state.aiScores, incoming.aiScores);
+        }
+        // 合併教師評分
+        if (incoming.teacherScores) {
+          Object.entries(incoming.teacherScores).forEach(([tName, targets]) => {
+            if (!state.teacherScores[tName]) state.teacherScores[tName] = {};
+            Object.assign(state.teacherScores[tName], targets);
+          });
+        }
+        saveState();
+        populateStudentOwnTeams();
+        populateStudentTargetTeams(studentOwnSelect.value);
+        populateAiTeams();
+        renderAiOverview();
+        populateTeacherTeams();
+        renderResults();
+        showToast("已成功匯入並合併評分資料！", "success");
+      } catch {
+        showToast("JSON 檔案格式錯誤，匯入失敗", "error");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  });
+
+  document.getElementById("reset-data-btn").addEventListener("click", async () => {
+    const pwd = prompt("重設所有評分資料需要教師密碼，請輸入密碼：");
+    if (pwd === null) return;
+    if (pwd !== TEACHER_PASSWORD) {
+      showToast("密碼錯誤，無法重設資料", "error");
+      return;
+    }
+    if (isLiveBackend) {
+      try {
+        await apiPost("/api/reset", { password: pwd });
+        showToast("已重設後臺所有競賽評分資料", "info");
+        return;
+      } catch (err) {
+        showToast(`重設失敗：${err.message}`, "error");
+        return;
+      }
+    }
+    state = createDefaultState();
+    saveState();
+    populateStudentOwnTeams();
+    populateStudentTargetTeams("");
+    populateAiTeams();
+    renderAiOverview();
+    populateTeacherTeams();
+    renderResults();
+    showToast("已重設所有競賽評分資料", "info");
+  });
+
+  // ==================== Firebase Config UI ====================
+  const firebaseUrlInput = document.getElementById("firebase-url-input");
+  if (firebaseUrlInput) {
+    firebaseUrlInput.value = activeFirebaseUrl;
+    document.getElementById("firebase-save-btn").addEventListener("click", async () => {
+      const raw = firebaseUrlInput.value.trim();
+      if (!raw) {
+        activeFirebaseUrl = "";
+        localStorage.removeItem(FIREBASE_URL_STORAGE_KEY);
+        isLiveBackend = false;
+        updateSyncPill(false);
+        showToast("已清除 Firebase 連線設定", "info");
+        return;
+      }
+      const clean = sanitizeFirebaseUrl(raw);
+      if (!clean) {
+        showToast("網址格式錯誤！請填入 https://xxx.firebasedatabase.app 或 firebaseio.com 網址", "error");
+        return;
+      }
+      activeFirebaseUrl = clean;
+      localStorage.setItem(FIREBASE_URL_STORAGE_KEY, clean);
+      lastFirebaseHash = "";
+      await pollServerState();
+      if (isLiveBackend) {
+        showToast("Firebase 雲端即時同步連線成功！", "success");
+      } else {
+        showToast("無法連線至 Firebase，請確認網址正確且資料庫規則已設為公開讀寫", "error");
+      }
+    });
+
+    document.getElementById("firebase-copy-link-btn").addEventListener("click", async () => {
+      if (!activeFirebaseUrl) {
+        showToast("請先貼上並儲存 Firebase 網址", "error");
+        return;
+      }
+      const shareUrl = `${window.location.origin}${window.location.pathname}?fb=${encodeURIComponent(activeFirebaseUrl)}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast("已複製含即時同步設定的分享網址！直接傳給學生手機即可", "success");
+      } catch {
+        prompt("請複製以下分享網址：", shareUrl);
+      }
+    });
+  }
+
+  // ==================== View Mode Toggle (Desktop / Mobile Preview) ====================
+  const viewModeToggle = document.getElementById("view-mode-toggle");
+  if (viewModeToggle) {
+    viewModeToggle.addEventListener("click", () => {
+      const isMobile = document.body.classList.toggle("mobile-preview");
+      viewModeToggle.textContent = isMobile ? "🖥️ 切回電腦版" : "📱 手機版預覽";
+    });
+  }
+
+  // ==================== Init ====================
+  renderCriteriaSliders("student-criteria-list", "student", updateStudentPreviewTotal);
+  renderCriteriaSliders("teacher-criteria-list", "teacher", updateTeacherPreviewTotal);
+  populateStudentOwnTeams();
+  populateAiTeams();
+  renderAiOverview();
+  renderResults();
+  pollServerState();
+  setInterval(pollServerState, 2000);
+})();

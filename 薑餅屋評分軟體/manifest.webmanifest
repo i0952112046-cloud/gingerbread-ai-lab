@@ -1,0 +1,10 @@
+{
+  "name": "三分力學七分甜｜薑餅屋競賽評分系統",
+  "short_name": "薑餅屋評分",
+  "description": "薑餅屋美感競賽評分系統（學生互評 20%、AI 美感 20%、教師評分 60%）",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#fcf7f0",
+  "theme_color": "#4b2b18",
+  "lang": "zh-Hant"
+}
