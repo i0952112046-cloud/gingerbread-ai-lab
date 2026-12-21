@@ -1611,8 +1611,10 @@ body.mobile-preview .podium-grid {
 
 body.mobile-preview .nav-inner {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 2px;
+  padding: 6px 4px;
+  overflow-x: visible;
 }
 
 body.mobile-preview .nav-btn {
@@ -1620,6 +1622,8 @@ body.mobile-preview .nav-btn {
   gap: 2px;
   padding: 7px 1px;
   font-size: 9.5px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 body.mobile-preview .nav-weight {

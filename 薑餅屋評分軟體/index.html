@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261222d" />
+  <link rel="stylesheet" href="styles.css?v=20261222e" />
 </head>
 <body>
   <div class="bg-decor" aria-hidden="true"></div>
@@ -347,12 +347,12 @@
       </div>
     </section>
 
-    <!-- ==================== 3.5 抗震力學評分（教師限定，推薦公式 P = S × H × K） ==================== -->
+    <!-- ==================== 3.5 抗震力學評分（教師限定，ES201 振動平台固定滿分基準） ==================== -->
     <section id="tab-seismic" class="tab-panel" aria-labelledby="seismic-heading">
       <div class="panel-header">
         <div>
-          <h2 id="seismic-heading">🌊 抗震力學評分系統 <span class="badge-weight">推薦公式：S × H × K · 教師限定</span></h2>
-          <p class="panel-desc">依「通過最高震度（70%）＋ 作品高度（30%）」各自換算為滿分 100 分後加權相加，公平直覺、零額外扣分爭議。</p>
+          <h2 id="seismic-heading">🌊 抗震力學評分系統 <span class="badge-weight">ES201 振動平台 · 固定滿分基準 · 教師限定</span></h2>
+          <p class="panel-desc">適用錫昌科技 Earthquake Simulator ES201（0.5–5.0 Hz）！採固定滿分基準：通過頻率（滿分 5.0 Hz＝70 分）＋ 作品高度（滿分 25 cm＝30 分），輸入即定分、不受其他組影響。</p>
         </div>
         <div class="progress-chip" id="seismic-progress-chip">🔒 教師限定</div>
       </div>
@@ -361,7 +361,7 @@
       <div id="seismic-login-card" class="card login-card">
         <div class="login-icon">🔐</div>
         <h3>抗震力學評分（教師限定專區）</h3>
-        <p class="panel-desc">請輸入教師密碼通過伺服器驗證，即可登錄各組振動台測試成績。</p>
+        <p class="panel-desc">請輸入教師密碼通過伺服器驗證，即可登錄各組 ES201 振動台測試成績。</p>
         <form id="seismic-login-form" class="login-form">
           <div class="form-group">
             <label class="field-label" for="seismic-password">教師密碼</label>
@@ -377,8 +377,8 @@
           <div class="teacher-info">
             <span class="teacher-avatar">🌊</span>
             <div>
-              <strong>分開加權公式：抗震總分 ＝ 震度得分 × 70% ＋ 高度得分 × 30%</strong>
-              <span class="hint-text">系統自動以「全場最高震度＝100 分」、「全場最高高度＝100 分」等比例換算並即時重算</span>
+              <strong>ES201 固定滿分公式：抗震總分 ＝（通過頻率 ÷ 5.0 Hz）× 70 分 ＋（作品高度 ÷ 25 cm）× 30 分</strong>
+              <span class="hint-text">固定基準輸入即定分：撐過 5.0 Hz 得頻率滿分 70 分；高度達 25 cm 以上得高度滿分 30 分（滿分 100 分）</span>
             </div>
           </div>
           <button type="button" id="seismic-lock-btn" class="btn btn-outline">🔒 鎖定抗震評分</button>
@@ -395,49 +395,49 @@
           </div>
 
           <div class="card">
-            <h3 class="card-title">2. 輸入振動台測試數據</h3>
+            <h3 class="card-title">2. 輸入 ES201 振動台測試數據</h3>
             <p class="card-subtitle" id="seismic-scoring-subtitle">請先選擇左側受測組別</p>
 
             <form id="seismic-score-form" class="score-form">
               <div class="criterion-item">
                 <div class="criterion-top">
-                  <span class="criterion-name">① 通過最高震度 S（佔 70%）</span>
-                  <span class="criterion-score" id="seismic-s-badge">0 級</span>
+                  <span class="criterion-name">① ES201 通過最高頻率（0～5.0 Hz，佔 70 分）</span>
+                  <span class="criterion-score" id="seismic-s-badge">2.0 Hz</span>
                 </div>
-                <p class="criterion-desc">輸入完整撐過的最高震度階段（如 1–7 級，或振動台 PGA／頻率數值；未撐過第 1 階填 0）</p>
-                <input type="number" id="seismic-intensity" class="text-input" min="0" max="1000" step="0.1" value="3" required />
+                <p class="criterion-desc">輸入 ES201 面板完整撐過的最高頻率 Hz（可填小數如 2.5 Hz；未撐過 0.5 Hz 填 0）</p>
+                <input type="number" id="seismic-intensity" class="text-input" min="0" max="5" step="0.1" value="2" required />
                 <div class="preset-row" id="seismic-s-presets">
                   <button type="button" class="preset-btn" data-s="0">未撐過 0</button>
-                  <button type="button" class="preset-btn" data-s="1">1 級</button>
-                  <button type="button" class="preset-btn" data-s="2">2 級</button>
-                  <button type="button" class="preset-btn" data-s="3">3 級</button>
-                  <button type="button" class="preset-btn" data-s="4">4 級</button>
-                  <button type="button" class="preset-btn" data-s="5">5 級</button>
-                  <button type="button" class="preset-btn" data-s="6">6 級</button>
-                  <button type="button" class="preset-btn" data-s="7">7 級</button>
+                  <button type="button" class="preset-btn" data-s="0.5">0.5 Hz (3級)</button>
+                  <button type="button" class="preset-btn" data-s="1">1.0 Hz (4級)</button>
+                  <button type="button" class="preset-btn" data-s="2">2.0 Hz (5弱/舊5)</button>
+                  <button type="button" class="preset-btn" data-s="3">3.0 Hz (5弱/舊6)</button>
+                  <button type="button" class="preset-btn" data-s="4">4.0 Hz (5強/舊7)</button>
+                  <button type="button" class="preset-btn" data-s="5">5.0 Hz (滿分)</button>
                 </div>
+                <p class="hint-text mt-xs">ES201 說明書實測對照（線位移 2.54 cm）：0.5 Hz≈3級 · 1 Hz≈4級 · 2 Hz≈5弱(舊5級) · 3 Hz≈5弱(舊6級) · 4~5 Hz≈5強(舊7級)</p>
               </div>
 
               <div class="criterion-item mt-md">
                 <div class="criterion-top">
-                  <span class="criterion-name">② 作品結構高度 H（公分 cm，佔 30%）</span>
+                  <span class="criterion-name">② 作品結構高度 H（25 cm 滿分，佔 30 分）</span>
                   <span class="criterion-score" id="seismic-h-badge">15.0 cm</span>
                 </div>
-                <p class="criterion-desc">量測薑餅屋主體結構高度（公分，可填小數點第一位）</p>
+                <p class="criterion-desc">量測薑餅屋主體結構高度（公分，可填小數點第一位；達 25 cm 即拿滿分 30 分，超過仍以 30 分封頂）</p>
                 <input type="number" id="seismic-height" class="text-input" min="0" max="200" step="0.1" value="15" required />
               </div>
 
               <div class="total-preview-box">
                 <div>
-                  <span style="display:block;font-size:13px;">即時試算抗震力學總分（震度 70% ＋ 高度 30%）</span>
-                  <span class="hint-text" id="seismic-formula-detail">震度 100.0×70% ＋ 高度 100.0×30%</span>
+                  <span style="display:block;font-size:13px;">固定基準抗震力學總分（頻率 70 分 ＋ 高度 30 分）</span>
+                  <span class="hint-text" id="seismic-formula-detail">頻率 2.0/5.0Hz → 28.00分 ＋ 高度 15.0/25.0cm → 18.00分</span>
                 </div>
-                <strong id="seismic-preview-raw">100.00 分</strong>
+                <strong id="seismic-preview-raw">46.00 分</strong>
               </div>
 
               <div class="form-group">
                 <label class="field-label" for="seismic-comment">測試紀錄備註（選填）</label>
-                <textarea id="seismic-comment" class="text-input" rows="2" placeholder="例如：撐過 5 級 30 秒，第 6 級第 8 秒屋頂移位"></textarea>
+                <textarea id="seismic-comment" class="text-input" rows="2" placeholder="例如：ES201 3.0 Hz 撐過 15 秒，4.0 Hz 第 6 秒屋頂移位"></textarea>
               </div>
 
               <button type="submit" id="seismic-submit-btn" class="btn btn-primary btn-full" disabled>
@@ -449,8 +449,8 @@
 
         <div class="card mt-lg">
           <div class="card-header-row">
-            <h3 class="card-title">📊 各組抗震力學即時榜（震度 70% ＋ 高度 30%）</h3>
-            <span class="hint-text" id="seismic-max-summary">尚未登錄測試數據</span>
+            <h3 class="card-title">📊 各組抗震力學即時榜（ES201 固定基準：5.0 Hz / 25 cm）</h3>
+            <span class="hint-text" id="seismic-max-summary">固定滿分基準：5.0 Hz＝70 分｜25.0 cm＝30 分</span>
           </div>
           <div id="seismic-overview-grid" class="overview-grid"></div>
         </div>
@@ -558,7 +558,7 @@
                   <th>學生評分 (20%)</th>
                   <th>AI 美感 (20%)</th>
                   <th>教師評分 (60%)</th>
-                  <th>抗震力學 (70%+30%)</th>
+                  <th>抗震力學 (ES201)</th>
                   <th id="results-total-col-header">加權總分</th>
                   <th>狀態</th>
                 </tr>
@@ -607,7 +607,7 @@
             <select id="reveal-mode-select" class="select-input" style="max-width:300px;">
               <option value="aesthetic">🎨 美感外觀總成績（學生20%+AI20%+教師60%）</option>
               <option value="combined">🏛️ 三分力學七分甜綜合（抗震30%＋美感70%）</option>
-              <option value="seismic">🌊 最佳抗震力學排行（震度70%＋高度30%）</option>
+              <option value="seismic">🌊 最佳抗震力學排行（ES201 頻率70分＋高度30分）</option>
             </select>
           </div>
           <div class="reveal-launcher-actions">
@@ -717,6 +717,6 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <canvas id="ai-analysis-canvas" hidden></canvas>
-  <script src="app.js?v=20261222d"></script>
+  <script src="app.js?v=20261222e"></script>
 </body>
 </html>
