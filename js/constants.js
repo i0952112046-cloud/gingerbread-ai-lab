@@ -91,8 +91,8 @@ export const SAMPLE_PRESETS = [
     design: {
       title: '經典童話斜頂薑餅屋',
       width: 12,
-      depth: 15,
-      wallHeight: 10,
+      depth: 12,
+      wallHeight: 8,
       roofType: 'gable',
       roofWeight: 'medium',
       bondType: 'running',

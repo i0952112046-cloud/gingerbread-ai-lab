@@ -11,7 +11,7 @@ export class Gingerbread3DEngine {
   constructor(containerEl) {
     this.container = containerEl;
     this.options = {
-      heatmap: true,
+      heatmap: false,
       cutaway: false,
       markers: true,
       blueprint: false,
@@ -327,10 +327,11 @@ export class Gingerbread3DEngine {
   }
 
   resetCamera() {
-    const h = this.layout ? Math.max(18, this.layout.metrics.totalHeight) : 18;
-    const dist = Math.max(34, h * 1.45 + 14);
-    this.camera.position.set(dist * 0.72, dist * 0.62, dist * 0.88);
-    this.controls.target.set(0, Math.min(15, h * 0.52), 0);
+    const h = this.layout ? Math.max(15, this.layout.metrics.totalHeight) : 16;
+    const dist = Math.max(30, h * 1.42 + 12);
+    // 正面 3/4 建築立面視角，讓正面門窗與山牆清楚對齊原圖對照！
+    this.camera.position.set(dist * 0.44, dist * 0.42, dist * 0.96);
+    this.controls.target.set(0, Math.min(13, h * 0.46), 0);
     this.controls.update();
   }
 
@@ -385,6 +386,7 @@ export class Gingerbread3DEngine {
 
     this.icingGroup = new THREE.Group();
     this._buildIcingTrim(design, layout);
+    this._buildOpeningsDetails(design, layout);
     this.houseGroup.add(this.icingGroup);
 
     this._buildWeakMarkers(design, layout, analysis);
@@ -492,19 +494,34 @@ export class Gingerbread3DEngine {
       frost.rotation.z = -angle;
       this.slabGroup.add(frost);
     } else if (design.roofType === 'gable' || design.roofType === 'steep') {
-      // 山形三角牆已於 brickEngine 逐磚砌築；此處僅建立學生自製的雙坡大平面薑餅屋頂片＋糖霜雪層
+      // 山形三角牆已於 brickEngine 逐磚砌築；於內側補一層內縮暗色背板消除屋頂交界漏光縫隙
+      const innerBackingMat = new THREE.MeshStandardMaterial({ color: 0x8d4a22, roughness: 0.82 });
+      const gShape = new THREE.Shape();
+      gShape.moveTo(-W / 2 + 0.35, 0);
+      gShape.lineTo(W / 2 - 0.35, 0);
+      gShape.lineTo(0, roofH - 0.1);
+      gShape.closePath();
+      const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: 0.3, bevelEnabled: false });
+      const frontBacker = new THREE.Mesh(gGeo, innerBackingMat);
+      frontBacker.position.set(0, roofY, D / 2 - 1.15);
+      this.slabGroup.add(frontBacker);
+      const rearBacker = new THREE.Mesh(gGeo, innerBackingMat);
+      rearBacker.position.set(0, roofY, -D / 2 + 0.85);
+      this.slabGroup.add(rearBacker);
+
+      // 學生自製雙坡大平面薑餅屋頂片＋糖霜雪層（密合覆蓋山牆頂部）
       const halfSpan = W / 2 + ox;
-      const slopeLen = Math.hypot(halfSpan, roofH) + 0.3;
+      const slopeLen = Math.hypot(halfSpan, roofH) + 0.35;
       const angle = Math.atan2(roofH, halfSpan);
       for (const dir of [-1, 1]) {
         const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.55, D + oz * 2), slabMat);
-        panel.position.set(dir * (halfSpan / 2), roofY + roofH / 2 + 0.35, 0);
+        panel.position.set(dir * (halfSpan / 2), roofY + roofH / 2 + 0.22, 0);
         panel.rotation.z = dir * (-angle);
         panel.castShadow = true;
         this.slabGroup.add(panel);
 
         const frost = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.16, D + oz * 2 + 0.1), frostMat);
-        frost.position.set(dir * (halfSpan / 2) + dir * 0.08, roofY + roofH / 2 + 0.66, 0);
+        frost.position.set(dir * (halfSpan / 2) + dir * 0.08, roofY + roofH / 2 + 0.53, 0);
         frost.rotation.z = dir * (-angle);
         this.slabGroup.add(frost);
       }
@@ -538,6 +555,93 @@ export class Gingerbread3DEngine {
       ridge.rotation.x = Math.PI / 2;
       ridge.position.set(0, yBase + wallH + roofH + 0.55, 0);
       this.icingGroup.add(ridge);
+    }
+  }
+
+  /**
+   * 依據 brickEngine 精算出的 openings 陣列，建立 3D 白色糖霜門框、拱門、十字窗格與暖光玻璃！
+   */
+  _buildOpeningsDetails(design, layout) {
+    const openings = layout.openings || [];
+    if (openings.length === 0) return;
+
+    const W = Number(design.width);
+    const D = Number(design.depth);
+    const yBase = layout.metrics.baseOffsetY;
+    const T_b = layout.orientation.wallThick;
+
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.35 });
+    const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c2e16, roughness: 0.72 });
+    const knobMat = new THREE.MeshStandardMaterial({ color: 0xffd58a, roughness: 0.3, metalness: 0.4 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xffe49e,
+      emissive: 0xffb74d,
+      emissiveIntensity: 0.55,
+      roughness: 0.25
+    });
+
+    for (const op of openings) {
+      const h = op.y1 - op.y0;
+      const w = op.w;
+      const yMid = yBase + (op.y0 + op.y1) * 0.5;
+      const frameT = 0.22;
+
+      const group = new THREE.Group();
+      if (op.side === 'front') {
+        group.position.set(op.x, yMid, D / 2 - T_b * 0.22);
+      } else if (op.side === 'left') {
+        group.position.set(-W / 2 + T_b * 0.22, yMid, op.z);
+        group.rotation.y = -Math.PI / 2;
+      } else if (op.side === 'right') {
+        group.position.set(W / 2 - T_b * 0.22, yMid, op.z);
+        group.rotation.y = Math.PI / 2;
+      }
+
+      if (op.type === 'door') {
+        // 深可可色薑餅大門門板
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(w - 0.16, h - 0.08, 0.28), doorWoodMat);
+        panel.position.z = -0.1;
+        group.add(panel);
+
+        // 糖霜左右門柱與門楣
+        const leftJamb = new THREE.Mesh(new THREE.BoxGeometry(frameT, h, 0.38), frameMat);
+        leftJamb.position.set(-w / 2 + frameT / 2, 0, 0.04);
+        const rightJamb = leftJamb.clone();
+        rightJamb.position.x = w / 2 - frameT / 2;
+        const topLintel = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, frameT, 0.40), frameMat);
+        topLintel.position.set(0, h / 2 - frameT / 2, 0.05);
+        group.add(leftJamb, rightJamb, topLintel);
+
+        // 金色糖珠門把
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), knobMat);
+        knob.position.set(w * 0.26, -h * 0.06, 0.16);
+        group.add(knob);
+      } else {
+        // 暖黃透光窗戶玻璃
+        const pane = new THREE.Mesh(new THREE.BoxGeometry(w - 0.18, h - 0.18, 0.22), glassMat);
+        pane.position.z = -0.06;
+        group.add(pane);
+
+        // 白色糖霜窗框四邊
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, frameT, 0.36), frameMat);
+        topBar.position.set(0, h / 2 - frameT / 2, 0.06);
+        const botBar = topBar.clone();
+        botBar.position.y = -h / 2 + frameT / 2;
+        const leftBar = new THREE.Mesh(new THREE.BoxGeometry(frameT, h, 0.36), frameMat);
+        leftBar.position.set(-w / 2 + frameT / 2, 0, 0.06);
+        const rightBar = leftBar.clone();
+        rightBar.position.x = w / 2 - frameT / 2;
+
+        // 十字糖霜窗格
+        const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, h - frameT, 0.32), frameMat);
+        vBar.position.set(0, 0, 0.07);
+        const hBar = new THREE.Mesh(new THREE.BoxGeometry(w - frameT, 0.14, 0.32), frameMat);
+        hBar.position.set(0, 0, 0.07);
+
+        group.add(topBar, botBar, leftBar, rightBar, vBar, hBar);
+      }
+
+      this.icingGroup.add(group);
     }
   }
 
